@@ -2071,8 +2071,14 @@ def stremio_query(prompt: str) -> str:
         params.append("search=subtitle")
     else:
         lang = language_hint(prompt)
+        terms = []
         if lang:
-            params.append("search=" + quote(STREMIO_LANGUAGE_SEARCH.get(lang, lang)))
+            terms.append(STREMIO_LANGUAGE_SEARCH.get(lang, lang))
+        for name, _ in content_intents(prompt):
+            terms.append(name)
+        terms = list(dict.fromkeys(terms))
+        if terms:
+            params.append("search=" + quote(" ".join(terms)))
         else:
             stop = {"stremio", "addon", "addons", "add-on", "add-ons", "repo", "repos", "repository", "plugin", "plugins", "extension", "extensions", "movie", "movies", "tv", "show", "shows", "series", "content", "default", "limited", "torrent", "torrents", "give", "give me", "want", "need", "recommend", "suggest", "best", "good", "working", "which", "find", "please", "for", "the", "a", "an", "and", "me", "no", "without", "can", "we", "any", "i", "should", "get", "now", "do", "you", "have", "is", "there", "what", "about", "how", "add", "adding", "one", "please recommend"}
             words = [word for word in re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*", lower) if word not in stop]
@@ -2110,7 +2116,7 @@ async def stremio_addons(prompt: str) -> tuple[list, bool]:
     addons = []
     skip_torrents = no_torrents_requested(prompt)
     lang = language_hint(prompt)
-    lang_aliases = STREMIO_LANGUAGE_ALIASES.get(lang, (lang,)) if lang else ()
+    content = content_intents(prompt)
     for item in data.get("addons", []):
         if not isinstance(item, dict):
             continue
@@ -2127,8 +2133,11 @@ async def stremio_addons(prompt: str) -> tuple[list, bool]:
         if not has_stream:
             continue
         description = str(manifest.get("description") or "")
-        haystack = f"{name} {description}".lower()
-        if lang_aliases and not any(alias in haystack for alias in lang_aliases):
+        types = " ".join(str(value) for value in manifest.get("types") or [])
+        haystack = f"{name} {description} {types}".lower()
+        if lang and not text_has_alias(haystack, language_aliases(lang)):
+            continue
+        if any(not re.search(pattern, haystack) for _, pattern in content):
             continue
         if skip_torrents and looks_like_torrent(name, description, manifest_url, item.get("slug", "")):
             continue
@@ -2208,6 +2217,7 @@ def pick_plugin_names(plugins: list, prompt: str, preferred: list | None = None)
             records.append(record)
     if no_torrents_requested(prompt):
         records = [record for record in records if not looks_like_torrent(plugin_text(record))]
+    records = [record for record in records if plugin_matches_content(record, prompt)]
     if preferred:
         chosen = []
         for want in preferred:
@@ -2284,6 +2294,8 @@ def fallback_plugin_names(check: dict, prompt: str, limit: int = 4) -> list:
         else:
             name = clean_plugin_name(record)
             text = str(record)
+        if not plugin_matches_content(record, prompt):
+            continue
         kind = plugin_content_kind(record)
         if mode in ("movie", "cloudstream") and kind == "anime":
             continue
@@ -2467,7 +2479,7 @@ NUVIO_CONTENT_PATTERNS = {
     "live": r"\b(live|sports?|iptv|channels?|matches?)\b",
 }
 
-def nuvio_content_intents(prompt: str) -> list[tuple[str, str]]:
+def content_intents(prompt: str) -> list[tuple[str, str]]:
     lower = prompt.lower()
     intents = []
     if "western" in lower and "cartoon" not in lower and re.search(r"\b(animation|animated|shows?|series)\b", lower):
@@ -2498,7 +2510,14 @@ def nuvio_plugin_matches(plugin: dict, prompt: str, lang: str = "") -> bool:
         plugin.get("name", ""), plugin.get("description", ""), plugin.get("tvTypes", ""),
         *plugin.get("types", []),
     )).lower()
-    for _, pattern in nuvio_content_intents(prompt):
+    for _, pattern in content_intents(prompt):
+        if not re.search(pattern, text):
+            return False
+    return True
+
+def plugin_matches_content(plugin, prompt: str) -> bool:
+    text = plugin_text(plugin).lower()
+    for _, pattern in content_intents(prompt):
         if not re.search(pattern, text):
             return False
     return True
