@@ -414,11 +414,12 @@ The right-rail Extensions button opens the main extension browser.
 
 ### Extension modes
 
-The Extensions screen has three modes:
+The Extensions screen has four modes:
 
 - Aniyomi
 - CloudStream
 - Stremio
+- Nuvio
 
 Use the mode toggle. Each mode has Installed and Available tabs.
 
@@ -455,6 +456,10 @@ Stremio add-ons are managed in the Stremio mode of the Extensions screen. The Ad
 Stremio sources can supply catalogs, metadata, streams, and subtitles. A Stremio add-on must support the relevant resource and media type. If it only provides catalogs, it will not provide playback streams.
 
 The app includes a Stremio community add-on catalog endpoint and uses the `stremio:` source prefix internally.
+
+### Nuvio plugins
+
+Nuvio plugins are managed in the Nuvio mode of the Extensions screen. Add a provider by its manifest URL, enable the scrapers you want, then search inside Sanin. A manifest can contain scrapers for movies, TV, anime, cartoons, and live channels; check the scraper list before relying on one.
 
 ### Add-ons screen
 

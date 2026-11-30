@@ -59,6 +59,61 @@ REPO_URL_RE = re.compile(r"https?://[^\s<>()]+", re.I)
 PHISHER_REPO = "https://raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/refs/heads/builds/repo.json"
 CNC_REPO = "https://raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/refs/heads/builds/CNC.json"
 YUZONO_ANIME_REPO = "https://raw.githubusercontent.com/yuzono/anime-repo/repo/index.min.json"
+NUVIO_LANGUAGE_ALIASES = {
+    "spanish": ("español", "espanol", "castellano", "latino", "latina", "es"),
+    "es": ("spanish", "español", "espanol", "castellano", "latino", "latina"),
+    "french": ("français", "francais", "fr"),
+    "italian": ("italiano", "it"),
+    "german": ("deutsch", "de"),
+    "japanese": ("nihongo", "日本語", "jp", "ja"),
+    "portuguese": ("português", "portugues", "pt", "pt-br"),
+    "brazil": ("brazilian", "brasil", "português", "portugues", "pt-br", "pt"),
+    "brazilian": ("brazil", "brasil", "português", "portugues", "pt-br", "pt"),
+    "korean": ("한국", "한국어", "kr", "ko"),
+    "chinese": ("中文", "mandarin", "zh"),
+    "mandarin": ("中文", "chinese", "zh"),
+    "russian": ("русский", "ru"),
+    "arabic": ("العربية", "ar"),
+    "hindi": ("हिन्दी", "hi"),
+    "urdu": ("اردو", "ur"),
+    "bengali": ("বাংলা", "bn"),
+    "tamil": ("தமிழ்", "ta"),
+    "telugu": ("తెలుగు", "te"),
+    "malayalam": ("മലയാളം", "ml"),
+    "indonesian": ("bahasa indonesia", "id"),
+    "thai": ("ไทย", "th"),
+    "vietnamese": ("tiếng việt", "vi"),
+    "turkish": ("türkçe", "turkce", "tr"),
+    "polish": ("polski", "pl"),
+    "dutch": ("nederlands", "nl"),
+    "swedish": ("svenska", "sv"),
+    "norwegian": ("norsk", "no"),
+    "danish": ("dansk", "da"),
+    "finnish": ("suomi", "fi"),
+    "greek": ("ελληνικά", "el"),
+    "hebrew": ("עברית", "he"),
+    "filipino": ("tagalog", "fil", "tl"),
+    "english": ("eng", "en"),
+}
+
+def language_aliases(lang: str) -> list[str]:
+    lower = (lang or "").strip().lower()
+    if not lower:
+        return []
+    aliases = list(REPO_LANGUAGE_ALIASES.get(lower, ()))
+    aliases.extend(NUVIO_LANGUAGE_ALIASES.get(lower, ()))
+    aliases.append(lower)
+    return list(dict.fromkeys(alias.lower() for alias in aliases if alias))
+
+NUVIO_INDEX_URL = "https://nuvio-plugin-library.vercel.app/api/notion/326981dcb87e80f6b9f6f23469a00fd3"
+NUVIO_FALLBACK_PROVIDERS = [
+    {"name": "Eclipsia", "language": "Multi language", "url": "https://codeberg.org/api/v1/repos/eclipsia/nuvio-plugin/raw/manifest.json"},
+    {"name": "Michat88", "language": "Multi language", "url": "https://raw.githubusercontent.com/michat88/nuvio-providers/refs/heads/main/manifest.json"},
+    {"name": "Gowaru", "language": "French", "url": "https://raw.githubusercontent.com/Gowaru/gowaru-nuvio-providers/refs/heads/main/manifest.json"},
+    {"name": "Kamirama", "language": "Portuguese (BR)", "url": "https://raw.githubusercontent.com/kaminarizz/Kamirama-Plugin/main/manifest.json"},
+    {"name": "Kabir", "language": "Multi language", "url": "https://raw.githubusercontent.com/PirateZoro9/asura-providers/refs/heads/main/manifest.json"},
+    {"name": "Adrianjael", "language": "Latino", "url": "https://raw.githubusercontent.com/adrianjael/pluggin-latino/refs/heads/main/manifest.json"},
+]
 LANGUAGE_HINTS = ("spanish","español","espanol","es","castellano","french","francais","français","italian","italiano","german","deutsch","japanese","nihongo","portuguese","brazil","brazilian","korean","chinese","mandarin","arabic","hindi","urdu","bengali","tamil","telugu","malayalam","indonesian","thai","vietnamese","turkish","russian","polish","dutch","swedish","norwegian","danish","finnish","greek","hebrew","filipino","english")
 REPO_LANGUAGE_ALIASES = {
     "spanish": ("spanish", "español", "espanol", "castellano", "latino", "latina"),
@@ -166,8 +221,8 @@ Sanin support
 Sanin app facts
 - It does not host media. Streams come from installed extensions/add-ons or local downloads.
 - Anime mode uses AniList or MAL. Movie & TV mode uses Simkl for tracking and TMDB for metadata. They have different home, library, search, and player screens.
-- Extensions are under Settings > Utilities > Management > Extension Manager, and the right-rail Extensions button. Modes are Aniyomi, CloudStream, and Stremio.
-- Anime sources are Aniyomi extensions or native parsers. Movie & TV sources are CloudStream plugins and Stremio add-ons. CloudStream has no sites installed by default.
+- Extensions are under Settings > Utilities > Management > Extension Manager, and the right-rail Extensions button. Modes are Aniyomi, CloudStream, Stremio, and Nuvio.
+- Anime sources are Aniyomi extensions or native parsers. Movie & TV sources are CloudStream plugins, Stremio add-ons, and Nuvio plugins. CloudStream has no sites installed by default.
 - Settings > Utilities > Management > Add-ons is a legacy empty screen. Do not send users there for streams.
 - The anime player has gestures, subtitles, speed, PiP, and decoder controls. The Movie & TV player is simple ExoPlayer with far fewer controls.
 - Samsung/LG TVs cannot install Android APKs. Use an Android TV box, Google TV device, or Fire TV Stick.
@@ -1176,7 +1231,7 @@ def looks_like_extension_manifest(data, url: str) -> bool:
     haystack = url.lower()
     if isinstance(data, dict):
         haystack += " " + " ".join(str(key) for key in list(data.keys())[:30])
-    return any(marker in haystack for marker in ("cloudstream", "cloud-stream", "aniyomi", "anikku", "extension", "plugin", "repo", "stremio"))
+    return any(marker in haystack for marker in ("cloudstream", "cloud-stream", "aniyomi", "anikku", "nuvio", "scrapers", "extension", "plugin", "repo", "stremio"))
 
 def is_public_repo_url(url: str) -> bool:
     parsed = urlparse(url)
@@ -1213,7 +1268,7 @@ async def inspect_repo(url: str) -> dict:
     if isinstance(data, dict):
         result["repo_name"] = str(data.get("name") or "")[:120]
         result["repo_description"] = str(data.get("description") or "")[:300]
-        for key in ("plugins", "extensions", "items", "data"):
+        for key in ("plugins", "extensions", "items", "scrapers", "data"):
             if isinstance(data.get(key), list):
                 items = data[key]
                 break
@@ -1242,11 +1297,17 @@ async def inspect_repo(url: str) -> dict:
         name = clean_plugin_name(item.get("name") or item.get("internalName") or item.get("pkg") or item.get("id"))
         if not name:
             continue
+        languages = item.get("language") or item.get("contentLanguage") or []
+        types = item.get("tvTypes") or item.get("supportedTypes") or []
         plugins.append({
             "name": name,
             "description": str(item.get("description") or "")[:300],
-            "language": str(item.get("language") or ""),
-            "tvTypes": " ".join(str(t) for t in item.get("tvTypes", []) if t) if isinstance(item.get("tvTypes"), list) else "",
+            "language": " ".join(str(t) for t in languages if t) if isinstance(languages, list) else str(languages),
+            "tvTypes": " ".join(str(t) for t in types if t) if isinstance(types, list) else str(types),
+            "languages": [str(t) for t in languages if t] if isinstance(languages, list) else [str(languages)] if languages else [],
+            "types": [str(t) for t in types if t] if isinstance(types, list) else [str(types)] if types else [],
+            "enabled": item.get("enabled", True),
+            "filename": str(item.get("filename") or ""),
         })
     names = [plugin["name"] for plugin in plugins]
     first = items[0] if items and isinstance(items[0], dict) else {}
@@ -1865,7 +1926,7 @@ def is_bare_repo_request(prompt: str) -> bool:
         return False
     if REPO_URL_RE.search(prompt):
         return False
-    if any(k in lower for k in ("anime", "aniyomi", "movie", "movies", "tv", "show", "shows", "series", "cloudstream", "stremio", "addon", "add-on", "plugin", "plugins", "extension", "extensions", "nsfw", "adult", "hentai")):
+    if any(k in lower for k in ("anime", "aniyomi", "movie", "movies", "tv", "show", "shows", "series", "cloudstream", "stremio", "nuvio", "addon", "add-on", "plugin", "plugins", "extension", "extensions", "nsfw", "adult", "hentai")):
         return False
     filler = {"repo", "repos", "repository", "repositories", "a", "an", "the", "any", "some", "good", "best", "working", "for", "me", "please", "give", "find", "recommend", "suggest", "which", "is", "are", "you", "your", "can", "could", "would", "i", "my", "need", "want", "link", "url"}
     words = {word for word in re.findall(r"[a-z0-9]{2,}", lower) if word not in filler}
@@ -1873,6 +1934,8 @@ def is_bare_repo_request(prompt: str) -> bool:
 
 def repo_mode(prompt: str) -> str:
     lower = prompt.lower()
+    if "nuvio" in lower:
+        return "nuvio"
     if "stremio" in lower:
         return "stremio"
     if any(k in lower for k in ("live", "sports", "sport", "match", "iptv", "channel")):
@@ -1918,6 +1981,7 @@ PLUGIN_INTENTS = {
     "live": ("live", "sport", "tv", "channel", "iptv", "ppv"),
     "media": ("movie", "movies", "film", "show", "shows", "series", "tv"),
     "anime": ("anime", "ani"),
+    "cartoon": ("cartoon", "kids", "children", "animated", "western"),
     "dub": ("dub", "dubbed"),
     "sub": ("sub", "subtitle"),
 }
@@ -2192,7 +2256,7 @@ def repo_content_label(prompt: str, mode: str, lang: str = "", kind: str = "") -
     elif any(k in lower for k in ("movie", "movies", "tv", "show", "shows", "series")):
         bits.append("Movie & TV")
     if not bits:
-        bits.append({"aniyomi": "Anime", "movie": "Movie & TV", "cloudstream": "CloudStream", "stremio": "Stremio", "both": "CloudStream"}.get(mode, "content"))
+        bits.append({"aniyomi": "Anime", "movie": "Movie & TV", "cloudstream": "CloudStream", "stremio": "Stremio", "nuvio": "Nuvio", "both": "CloudStream"}.get(mode, "content"))
     return " ".join(dict.fromkeys(bits))
 
 def check_language_match(check: dict, lang: str) -> bool:
@@ -2304,6 +2368,186 @@ def format_repo_checks(checks: list, prompt: str = "", preferred: list | None = 
     else:
         lines.append("I couldn't verify a working repo from those results. Check the search links manually before relying on one.")
     return "\n".join(lines)
+
+def notion_rich_text(value) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        if value and isinstance(value[0], str) and value[0] not in ("a", "b", "i"):
+            return value[0]
+        parts = []
+        for part in value:
+            if isinstance(part, list) and part and part[0] in ("a", "b", "i"):
+                continue
+            parts.append(notion_rich_text(part))
+        return "".join(parts)
+    return ""
+
+def notion_links(value) -> list[str]:
+    out = []
+    if isinstance(value, list):
+        if len(value) >= 2 and value[0] == "a" and isinstance(value[1], str):
+            out.append(value[1])
+        for part in value:
+            out.extend(notion_links(part))
+    return out
+
+async def nuvio_index_providers() -> list[dict]:
+    try:
+        data = await fetch_json(NUVIO_INDEX_URL, headers=WEB_HEADERS, timeout=15)
+    except Exception as e:
+        logging.warning(f"Nuvio index failed: {e}")
+        return []
+    if not isinstance(data, dict):
+        return []
+    providers = []
+    seen = set()
+    for item in data.values():
+        if not isinstance(item, dict):
+            continue
+        block = (item.get("value") or {}).get("value") or {}
+        if block.get("type") != "table_row":
+            continue
+        props = list((block.get("properties") or {}).values())
+        if not props:
+            continue
+        name = notion_rich_text(props[0]).strip()
+        language = notion_rich_text(props[1]).strip() if len(props) > 1 else ""
+        links = []
+        for prop in props:
+            links.extend(notion_links(prop))
+        url = next((link for link in links if link.startswith("http")), "")
+        if not url:
+            continue
+        url = url.rstrip("/") + "/manifest.json" if not url.endswith("manifest.json") else url
+        if not name or name.lower() == "repo" or url in seen:
+            continue
+        seen.add(url)
+        providers.append({"name": name, "language": language, "url": url})
+    return providers
+
+def text_has_alias(text: str, aliases: list[str]) -> bool:
+    lower = text.lower()
+    for alias in aliases:
+        if re.search(rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])", lower):
+            return True
+    return False
+
+def nuvio_candidates(prompt: str, providers: list[dict]) -> list[dict]:
+    lower = prompt.lower()
+    named = []
+    for provider in providers:
+        name = provider.get("name", "")
+        if name and re.search(rf"(?<![a-z0-9]){re.escape(name.lower())}(?![a-z0-9])", lower):
+            named.append(provider)
+    if named:
+        return named[:5]
+    lang = language_hint(prompt)
+    if lang:
+        aliases = language_aliases(lang)
+        matched = [
+            provider for provider in providers
+            if text_has_alias(f"{provider.get('language', '')} {provider.get('name', '')}", aliases)
+        ]
+        multi = [provider for provider in providers if "multi" in provider.get("language", "").lower()]
+        combined = []
+        for provider in matched + multi:
+            if provider not in combined:
+                combined.append(provider)
+        if combined:
+            return combined[:5]
+    multi = [provider for provider in providers if "multi" in provider.get("language", "").lower()]
+    return (multi or providers)[:5]
+
+NUVIO_CONTENT_PATTERNS = {
+    "anime": r"\b(anime|manga|donghua)\b",
+    "cartoon": r"\b(cartoon|western animation|animated series|kids?|children|family)\b",
+    "movie": r"\b(movie|movies|film|films)\b",
+    "tv": r"\b(tv|television|show|shows|series|episode|episodes)\b",
+    "live": r"\b(live|sports?|iptv|channels?|matches?)\b",
+}
+
+def nuvio_content_intents(prompt: str) -> list[tuple[str, str]]:
+    lower = prompt.lower()
+    intents = []
+    if "western" in lower and "cartoon" not in lower and re.search(r"\b(animation|animated|shows?|series)\b", lower):
+        intents.append(("cartoon", NUVIO_CONTENT_PATTERNS["cartoon"]))
+    for name, pattern in NUVIO_CONTENT_PATTERNS.items():
+        if re.search(pattern, lower):
+            intents.append((name, pattern))
+    unique = []
+    seen = set()
+    for intent in intents:
+        if intent[0] not in seen:
+            seen.add(intent[0])
+            unique.append(intent)
+    return unique
+
+def nuvio_plugin_matches(plugin: dict, prompt: str, lang: str = "") -> bool:
+    if plugin.get("enabled") is False:
+        return False
+    lower = prompt.lower()
+    if lang:
+        text = " ".join(str(value) for value in (
+            plugin.get("name", ""), plugin.get("description", ""), plugin.get("language", ""),
+            *plugin.get("languages", []),
+        )).lower()
+        if not text_has_alias(text, language_aliases(lang)):
+            return False
+    text = " ".join(str(value) for value in (
+        plugin.get("name", ""), plugin.get("description", ""), plugin.get("tvTypes", ""),
+        *plugin.get("types", []),
+    )).lower()
+    for _, pattern in nuvio_content_intents(prompt):
+        if not re.search(pattern, text):
+            return False
+    return True
+
+def nuvio_match_count(check: dict, prompt: str, lang: str = "") -> int:
+    return sum(1 for plugin in check.get("plugins", []) if isinstance(plugin, dict) and nuvio_plugin_matches(plugin, prompt, lang))
+
+def format_nuvio_checks(checks: list[dict], prompt: str) -> str:
+    verified = [check for check in checks if check.get("ok")]
+    if not verified:
+        return "Sanin supports Nuvio plugins. I checked the Nuvio Plugin Library but couldn't verify a working manifest right now."
+    verified.sort(key=lambda check: (-check.get("count", 0), check.get("url", "")))
+    first = verified[0]
+    lines = [
+        "Sanin supports Nuvio plugins.",
+        f"Verified Nuvio provider: {first['url']}",
+        f"{first['count']} scrapers checked.",
+    ]
+    names = pick_plugin_names(first.get("plugins") or first.get("names", []), prompt)
+    if not names:
+        names = fallback_plugin_names(first, prompt)
+    if names:
+        lines.append("Try these: " + ", ".join(names))
+    languages = []
+    for plugin in first.get("plugins") or []:
+        value = str(plugin.get("language") or "").strip()
+        if value and value.lower() not in {item.lower() for item in languages}:
+            languages.append(value)
+    if languages:
+        lines.append("Languages: " + ", ".join(languages[:6]))
+    if first.get("mature"):
+        lines.append("Mature content: yes")
+    lines.append("Add the manifest URL in Sanin's Nuvio plugin section, enable the scrapers, then search.")
+    return "\n".join(lines)
+
+async def nuvio_repo_recommendation(prompt: str) -> str:
+    providers = await nuvio_index_providers()
+    seen = {provider.get("url") for provider in providers}
+    for provider in NUVIO_FALLBACK_PROVIDERS:
+        if provider["url"] not in seen:
+            providers.append(provider)
+            seen.add(provider["url"])
+    candidates = nuvio_candidates(prompt, providers)
+    checks = await asyncio.gather(
+        *(asyncio.wait_for(inspect_repo(provider["url"]), timeout=15) for provider in candidates),
+        return_exceptions=True,
+    )
+    clean_checks = [check for check in checks if isinstance(check, dict)]
+    return format_nuvio_checks(clean_checks, prompt)
 
 async def github_code_manifest_urls(query: str, limit: int = 5) -> list[str]:
     try:
@@ -2424,6 +2668,8 @@ async def repo_recommendation(prompt: str, facts: list | None = None) -> str | N
 
     lower = prompt.lower()
     mode = repo_mode(prompt)
+    if mode == "nuvio":
+        return await nuvio_repo_recommendation(prompt)
     if mode == "stremio":
         addons, loaded = await stremio_addons(prompt)
         if addons:
