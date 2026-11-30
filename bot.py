@@ -1776,6 +1776,8 @@ def asks_extension_repo(prompt: str) -> bool:
     lower = prompt.lower()
     if wants_sanin_links(prompt):
         return False
+    if "nuvio" in lower:
+        return True
     if any(k in lower for k in ("how to add", "how do i add", "how can i add")):
         return False
     if any(k in lower for k in ("can we add", "can i add", "can you add", "add add-ons", "add addons")):
@@ -2528,11 +2530,10 @@ def nuvio_match_count(check: dict, prompt: str, lang: str = "") -> int:
 def format_nuvio_checks(checks: list[dict], prompt: str) -> str:
     verified = [check for check in checks if check.get("ok")]
     if not verified:
-        return "Sanin supports Nuvio plugins. I checked the Nuvio Plugin Library but couldn't verify a working manifest right now."
+        return "I checked the Nuvio Plugin Library but couldn't verify a working manifest right now."
     verified.sort(key=lambda check: (-check.get("count", 0), check.get("url", "")))
     first = verified[0]
     lines = [
-        "Sanin supports Nuvio plugins.",
         f"Verified Nuvio provider: {first['url']}",
         f"{first['count']} scrapers checked.",
     ]
