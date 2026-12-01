@@ -63,22 +63,22 @@ NUVIO_LANGUAGE_ALIASES = {
     "spanish": ("español", "espanol", "castellano", "latino", "latina", "es"),
     "es": ("spanish", "español", "espanol", "castellano", "latino", "latina"),
     "french": ("français", "francais", "fr"),
-    "italian": ("italiano", "it"),
+    "italian": ("italiano", "it", "ita"),
     "german": ("deutsch", "de"),
     "japanese": ("nihongo", "日本語", "jp", "ja"),
     "portuguese": ("português", "portugues", "pt", "pt-br"),
     "brazil": ("brazilian", "brasil", "português", "portugues", "pt-br", "pt"),
     "brazilian": ("brazil", "brasil", "português", "portugues", "pt-br", "pt"),
     "korean": ("한국", "한국어", "kr", "ko"),
-    "chinese": ("中文", "mandarin", "zh"),
+    "chinese": ("中文", "mandarin", "zh", "ch"),
     "mandarin": ("中文", "chinese", "zh"),
     "russian": ("русский", "ru"),
     "arabic": ("العربية", "ar"),
-    "hindi": ("हिन्दी", "hi"),
+    "hindi": ("हिन्दी", "hi", "hin"),
     "urdu": ("اردو", "ur"),
     "bengali": ("বাংলা", "bn"),
-    "tamil": ("தமிழ்", "ta"),
-    "telugu": ("తెలుగు", "te"),
+    "tamil": ("தமிழ்", "ta", "tam"),
+    "telugu": ("తెలుగు", "te", "tel"),
     "malayalam": ("മലയാളം", "ml"),
     "indonesian": ("bahasa indonesia", "id"),
     "thai": ("ไทย", "th"),
@@ -105,21 +105,22 @@ def language_aliases(lang: str) -> list[str]:
     aliases.append(lower)
     return list(dict.fromkeys(alias.lower() for alias in aliases if alias))
 
-NUVIO_INDEX_URL = "https://nuvio-plugin-library.vercel.app/api/notion/326981dcb87e80f6b9f6f23469a00fd3"
-NUVIO_FALLBACK_PROVIDERS = [
-    {"name": "Eclipsia", "language": "Multi language", "url": "https://codeberg.org/api/v1/repos/eclipsia/nuvio-plugin/raw/manifest.json"},
-    {"name": "CENSORED", "language": "Multi language", "url": "https://codeberg.org/CENSORED/Nuvio-Plugin/raw/branch/main/manifest.json"},
-    {"name": "Michat88", "language": "Multi language", "url": "https://raw.githubusercontent.com/michat88/nuvio-providers/refs/heads/main/manifest.json"},
-    {"name": "Kabir", "language": "Multi language", "url": "https://raw.githubusercontent.com/PirateZoro9/asura-providers/refs/heads/main/manifest.json"},
-    {"name": "Spidey", "language": "Tamil", "url": "https://raw.githubusercontent.com/Abinanthankv/NuvioRepo/refs/heads/master/manifest.json"},
-    {"name": "Kamirama", "language": "Portuguese (BR)", "url": "https://raw.githubusercontent.com/kaminarizz/Kamirama-Plugin/main/manifest.json"},
-    {"name": "Saimuelbr", "language": "Portuguese (BR)", "url": "https://raw.githubusercontent.com/saimuelbr/saimuel-nuvio-repo/refs/heads/main/manifest.json"},
-    {"name": "Gowaru", "language": "French", "url": "https://raw.githubusercontent.com/Gowaru/gowaru-nuvio-providers/refs/heads/main/manifest.json"},
-    {"name": "Turkish Nuvio", "language": "Turkish", "url": "https://raw.githubusercontent.com/fmustafayaman/turkish-nuvio/main/manifest.json"},
-    {"name": "MoonCrown", "language": "Turkish", "url": "https://raw.githubusercontent.com/mooncrown04/nuviotr/refs/heads/main/manifest.json"},
-    {"name": "Wekmed", "language": "Turkish", "url": "https://raw.githubusercontent.com/Wekmed/nuvio/refs/heads/main/manifest.json"},
-    {"name": "Adrianjael", "language": "Latino", "url": "https://raw.githubusercontent.com/adrianjael/pluggin-latino/refs/heads/main/manifest.json"},
-]
+NUVIO_LIBRARY_URL = "https://nuvio-plugin-library.vercel.app/"
+NUVIO_KNOWN_PROVIDER_NAMES = set()
+_nuvio_api_url_cache = ""
+_nuvio_providers_cache = []
+_nuvio_providers_cache_at = 0.0
+
+def mentions_nuvio_provider(prompt: str) -> bool:
+    lower = prompt.lower()
+    if "nuvio" in lower:
+        return True
+    for name in NUVIO_KNOWN_PROVIDER_NAMES:
+        clean = str(name).strip().lower()
+        if len(clean) >= 4 and re.search(rf"(?<![a-z0-9]){re.escape(clean)}(?![a-z0-9])", lower):
+            return True
+    return False
+
 LANGUAGE_HINTS = ("spanish","español","espanol","es","castellano","french","francais","français","italian","italiano","german","deutsch","japanese","nihongo","portuguese","brazil","brazilian","korean","chinese","mandarin","arabic","hindi","urdu","bengali","tamil","telugu","malayalam","indonesian","thai","vietnamese","turkish","russian","polish","dutch","swedish","norwegian","danish","finnish","greek","hebrew","filipino","english")
 REPO_LANGUAGE_ALIASES = {
     "spanish": ("spanish", "español", "espanol", "castellano", "latino", "latina"),
@@ -1942,7 +1943,7 @@ def is_bare_repo_request(prompt: str) -> bool:
 
 def repo_mode(prompt: str) -> str:
     lower = prompt.lower()
-    if "nuvio" in lower:
+    if mentions_nuvio_provider(prompt):
         return "nuvio"
     if "stremio" in lower:
         return "stremio"
@@ -2412,11 +2413,43 @@ def notion_links(value) -> list[str]:
             out.extend(notion_links(part))
     return out
 
+async def nuvio_api_url() -> str:
+    global _nuvio_api_url_cache
+    if _nuvio_api_url_cache:
+        return _nuvio_api_url_cache
+    try:
+        html = await fetch_text(NUVIO_LIBRARY_URL, headers=WEB_HEADERS, timeout=15)
+    except Exception as e:
+        logging.warning(f"Nuvio library page failed: {e}")
+        return ""
+    assets = re.findall(r'src="([^"]+\.js[^"]*)"', html)
+    for asset in assets:
+        try:
+            script = await fetch_text(urljoin(NUVIO_LIBRARY_URL, asset), headers=WEB_HEADERS, timeout=15)
+        except Exception as e:
+            logging.warning(f"Nuvio library script failed: {e}")
+            continue
+        match = re.search(r"/api/notion/([A-Za-z0-9_-]+)", script)
+        page_id = match.group(1) if match else ""
+        if not page_id:
+            hex_match = re.search(r"\b([a-f0-9]{32})\b", script, re.I)
+            page_id = hex_match.group(1) if hex_match else ""
+        if page_id:
+            _nuvio_api_url_cache = urljoin(NUVIO_LIBRARY_URL, "api/notion/" + page_id)
+            return _nuvio_api_url_cache
+    return ""
+
 async def nuvio_index_providers() -> list[dict]:
+    global _nuvio_providers_cache, _nuvio_providers_cache_at, NUVIO_KNOWN_PROVIDER_NAMES
+    if _nuvio_providers_cache and time.monotonic() - _nuvio_providers_cache_at < 900:
+        return _nuvio_providers_cache
+    api_url = await nuvio_api_url()
+    if not api_url:
+        return []
     data = None
     for attempt in range(3):
         try:
-            data = await fetch_json(NUVIO_INDEX_URL, headers=WEB_HEADERS, timeout=15)
+            data = await fetch_json(api_url, headers=WEB_HEADERS, timeout=15)
             if isinstance(data, dict):
                 break
         except Exception as e:
@@ -2450,6 +2483,9 @@ async def nuvio_index_providers() -> list[dict]:
             continue
         seen.add(url)
         providers.append({"name": name, "language": language, "url": url})
+    _nuvio_providers_cache = providers
+    _nuvio_providers_cache_at = time.monotonic()
+    NUVIO_KNOWN_PROVIDER_NAMES = {provider["name"] for provider in providers}
     return providers
 
 def text_has_alias(text: str, aliases: list[str]) -> bool:
@@ -2578,8 +2614,10 @@ def format_nuvio_checks(checks: list[dict], prompt: str) -> str:
     ]
     if matched_plugins:
         names = pick_plugin_names(matched_plugins, prompt)
+        if not names:
+            names = [str(plugin.get("name", "")).strip() for plugin in matched_plugins if plugin.get("name")]
         if names:
-            lines.append("Try these: " + ", ".join(names))
+            lines.append("Try these: " + ", ".join(dict.fromkeys(names))[:4])
         if lang:
             count = len(matched_plugins)
             verb = "matches" if count == 1 else "match"
@@ -2601,11 +2639,8 @@ def format_nuvio_checks(checks: list[dict], prompt: str) -> str:
 
 async def nuvio_repo_recommendation(prompt: str) -> str:
     providers = await nuvio_index_providers()
-    seen = {provider.get("url") for provider in providers}
-    for provider in NUVIO_FALLBACK_PROVIDERS:
-        if provider["url"] not in seen:
-            providers.append(provider)
-            seen.add(provider["url"])
+    if not providers:
+        return "I couldn't load the official Nuvio Plugin Library right now."
     candidates = nuvio_candidates(prompt, providers)
     checks = await asyncio.gather(
         *(asyncio.wait_for(inspect_repo(provider["url"]), timeout=15) for provider in candidates),
