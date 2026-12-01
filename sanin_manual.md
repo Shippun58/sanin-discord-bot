@@ -388,18 +388,7 @@ Therefore, if a Movie or TV video is black, changing Decoder or Video output is 
 
 ## 11. Extensions, sources, and add-ons
 
-### Where the paths actually are
-
-The Settings root has six sections:
-
-- Account
-- Look & Feel
-- Playback & App Behaviour
-- Network & Data
-- Downloads
-- Utilities
-
-## Adding an extension, plugin, or add-on
+### Adding an extension, plugin, or add-on
 
 Use this flow for adding sources and for extension settings. Do not send users to Settings for this.
 

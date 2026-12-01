@@ -343,7 +343,8 @@ def load_manual_sections() -> list:
 MANUAL_STOPWORDS = {"about", "after", "again", "could", "does", "from", "have", "into", "just", "like", "make", "more", "most", "much", "only", "other", "please", "sanin", "should", "some", "that", "there", "they", "this", "very", "what", "when", "where", "which", "with", "would", "your"}
 
 MANUAL_RULES = (
-    ("11.", r"\b(nsfw|adult(?: content| only)?|hide private|extensions?|add-?ons?|plugins?|repos?|repositories?|aniyomi|cloudstream|stremio)\b"),
+    ("11.", r"\b(?:how (?:do|can) i|how to|steps? to)\b.{0,60}\b(?:add|install|set ?up)\b.{0,60}\b(?:extension|plugin|add-?on|repo|repository|source|this|it)\b"),
+    ("11.", r"\b(nsfw|adult(?: content| only)?|hide private|extensions?|add-?ons?|plugins?|repos?|repositories?|aniyomi|cloudstream|stremio|nuvio)\b"),
     ("19.", r"\b(logs?|logging|diagnostics?)\b"),
     ("12.", r"\b(downloads?|offline)\b"),
     ("14.", r"\b(audio|sound|voice|subtitles?|subs|captions?|sync)\b"),
@@ -364,7 +365,8 @@ def manual_context(prompt: str) -> str:
         return ""
     lower = prompt.lower()
     support_words = ("sanin", "player", "extension", "source", "add-on", "addon", "nsfw", "adult", "black", "video", "audio", "subtitle", "crash", "error", "buffer", "install", "update", "apk", "fire tv", "android tv", "settings", "tracker", "log", "stremio", "cloudstream", "movie & tv")
-    if not any(word in lower for word in support_words):
+    setup_question = bool(re.search(r"\b(?:how (?:do|can) i|how to|steps? to)\b.{0,60}\b(?:add|install|set ?up)\b", lower))
+    if not setup_question and not any(word in lower for word in support_words):
         return ""
     nsfw = any(k in lower for k in ("nsfw", "adult", "hentai", "explicit"))
     title_rec = nsfw and any(k in lower for k in ("recommend", "suggest", "title", "titles", "watch", "give me", "show me"))
@@ -2617,7 +2619,7 @@ def format_nuvio_checks(checks: list[dict], prompt: str) -> str:
         if not names:
             names = [str(plugin.get("name", "")).strip() for plugin in matched_plugins if plugin.get("name")]
         if names:
-            lines.append("Try these: " + ", ".join(dict.fromkeys(names))[:4])
+            lines.append("Try these: " + ", ".join(dict.fromkeys(names)[:4]))
         if lang:
             count = len(matched_plugins)
             verb = "matches" if count == 1 else "match"
@@ -2634,7 +2636,7 @@ def format_nuvio_checks(checks: list[dict], prompt: str) -> str:
         lines.append("Languages: " + ", ".join(languages[:6]))
     if first.get("mature"):
         lines.append("Mature content: yes")
-    lines.append("Add a manifest URL in Sanin's Nuvio plugin section, enable the scrapers, then search.")
+    lines.append("Add it from the avatar side rail: Extensions > Nuvio Plugins > book icon. Enable the scrapers, then search.")
     return "\n".join(lines)
 
 async def nuvio_repo_recommendation(prompt: str) -> str:
@@ -3101,7 +3103,12 @@ async def get_ai_response(channel_id: int, user_name: str, user_prompt: str, con
     if media_followup and intent in ("media_lookup", "watch", "unknown", "other"):
         skip_media_lookup = False
     repo_intent = intent == "repo" and any(k in user_prompt.lower() for k in ("repo", "plugin", "addon", "add-on", "extension"))
-    if asks_extension_repo(user_prompt) or repo_intent:
+    setup_request = bool(re.search(
+        r"\b(?:how (?:do|can) i|how to|steps? to|where do i)\b.{0,80}\b(?:add|install|set ?up)\b|"
+        r"\b(?:add|install)\b.{0,40}\b(?:extension|plugin|add-?on|repo|repository|source)\b",
+        original_prompt.lower(),
+    ))
+    if (asks_extension_repo(user_prompt) or repo_intent) and not setup_request:
         if status:
             await status()
         repo_answer = await repo_recommendation(user_prompt, memory["facts"])
