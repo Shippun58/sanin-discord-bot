@@ -228,9 +228,9 @@ Sanin support
 Sanin app facts
 - It does not host media. Streams come from installed extensions/add-ons or local downloads.
 - Anime mode uses AniList or MAL. Movie & TV mode uses Simkl for tracking and TMDB for metadata. They have different home, library, search, and player screens.
-- Extensions are opened from the avatar side rail: tap the avatar, open the side rail, tap Extensions, choose Aniyomi, CS3/CloudStream, Stremio, or Nuvio, then tap that provider. The top-left book icon opens the add-repository/manifest URL field; the provider lists have content and language filters.
+- For extension setup and extension settings, use the avatar side rail: tap the avatar, tap Extensions, choose Aniyomi Extensions, CloudStream Plugins (sometimes called CS3), Nuvio Plugins, or Stremio Add-ons, then tap that provider. Do not send users to Settings for this. The top-left book icon adds a repository or add-on; Search is at the top right; Filter and Language live inside the repo-detail screen.
 - Anime sources are Aniyomi extensions or native parsers. Movie & TV sources are CloudStream (CS3) plugins, Stremio add-ons, and Nuvio plugins. CloudStream has no sites installed by default.
-- Settings > Utilities > Management > Add-ons is a legacy empty screen. Do not send users there for streams.
+- The legacy Add-ons entry under Utilities is empty. Do not send users there for streams; use the avatar side rail Extensions flow.
 - The anime player has gestures, subtitles, speed, PiP, and decoder controls. The Movie & TV player is simple ExoPlayer with far fewer controls.
 - Samsung/LG TVs cannot install Android APKs. Use an Android TV box, Google TV device, or Fire TV Stick.
 - Current source needs Android 7.0+ (API 24). No working in-app app updater; update the APK manually.
@@ -2385,7 +2385,7 @@ def format_repo_checks(checks: list, prompt: str = "", preferred: list | None = 
             lines.append("That repo is Movie & TV; no verified anime repo was found.")
         if first.get("mature"):
             lines.append("Mature content: yes")
-        lines.append("Add it in Extension Manager, enable what you need, then search inside Sanin.")
+        lines.append("Add it from the Extensions screen, enable what you need, then search inside Sanin.")
     else:
         lines.append("I couldn't verify a working repo from those results. Check the search links manually before relying on one.")
     return "\n".join(lines)
@@ -3157,9 +3157,9 @@ async def get_ai_response(channel_id: int, user_name: str, user_prompt: str, con
     if social_chat:
         system_prompt += "\n\nConversation mode: this is casual talk, a joke, or a dismissal, not a lookup. Reply like a person in a chat. Keep it short, react to what they actually said, and do not search, list titles, explain the app, or ask a generic 'what do you need'."
     if is_watch_request(user_prompt):
-        system_prompt += "\n\nWatch request: answer with steps to watch it inside Sanin only. Do not mention Netflix, Hulu, Crunchyroll, Prime Video, JustWatch, or any other app or site. Use Anime mode for anime and Movie & TV mode for movies/shows, then Extension Manager repo/add-on, Search, open the title, and switch server/source if needed. Never name or recommend a specific repo, plugin, add-on, or wiki; give only the generic steps."
+        system_prompt += "\n\nWatch request: answer with steps to watch it inside Sanin only. Do not mention Netflix, Hulu, Crunchyroll, Prime Video, JustWatch, or any other app or site. Use Anime mode for anime and Movie & TV mode for movies/shows, then use the Extensions screen to add the repo/add-on, Search, open the title, and switch server/source if needed. Never name or recommend a specific repo, plugin, add-on, or wiki; give only the generic steps."
         if any(k in user_prompt.lower() for k in ("live", "sport", "match", "football", "city vs", "fulham")):
-            system_prompt += "\n This is a live-sports request: give only Sanin steps (Movie & TV mode, Extension Manager live source, Search the match, pick/switch stream). Never mention TV broadcasters or streaming services and never say Sanin cannot provide live streams."
+            system_prompt += "\n This is a live-sports request: give only Sanin steps (Movie & TV mode, Extensions screen live source, Search the match, pick/switch stream). Never mention TV broadcasters or streaming services and never say Sanin cannot provide live streams."
     manual = manual_context(user_prompt)
     if manual:
         system_prompt += "\n\nSanin support manual (use these exact paths and facts):\n" + manual
@@ -3378,12 +3378,12 @@ GUIDE_SECTIONS = {
         "description": (
             "Sanin does not host or provide streams. Playback depends on the extensions and repositories you add.\n\n"
             "**Open the extension manager**\n"
-            "Tap the avatar side rail, tap Extensions, choose Aniyomi, CS3/CloudStream, Stremio, or Nuvio, then tap that provider.\n\n"
+            "Tap the avatar side rail, tap Extensions, choose Aniyomi Extensions, CloudStream Plugins, Nuvio Plugins, or Stremio Add-ons, then tap that provider.\n\n"
             "**Add a repository**\n"
-            "1. Tap the book icon at the top left.\n"
+            "1. Tap the book icon at the top left (Add repository, or Add add-on for Stremio).\n"
             "2. Paste a trusted repo, manifest, or add-on URL.\n"
-            "3. Search for the extension, plugin, or add-on you want.\n"
-            "4. Use the content and language filters, install it, then pick a source or server from the title page.\n\n"
+            "3. Use Search at the top right and open the result.\n"
+            "4. In the repo detail screen, use Filter and Language, install it, then pick a source or server from the title page.\n\n"
             "**Important**\n"
             "CloudStream has no sites installed by default. The Add-ons screen is legacy and empty, so do not install streams there. Only add repositories you trust. If a repo will not load, try a VPN."
         ),
@@ -3402,7 +3402,7 @@ GUIDE_SECTIONS = {
             "**Black video**\n"
             "Switch server, source, or quality first. The simple Movie and TV player does not use the anime Decoder and Video output settings.\n\n"
             "**Add-ons**\n"
-            "Settings > Utilities > Management > Add-ons is legacy and empty. Stremio add-ons are installed from the Stremio mode of the Extensions screen."
+            "The legacy Add-ons entry under Utilities is empty. Stremio add-ons are installed from Stremio Add-ons on the Extensions screen."
         ),
         "fields": []
     },
