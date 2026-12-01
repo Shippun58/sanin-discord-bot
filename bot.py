@@ -2619,7 +2619,7 @@ def format_nuvio_checks(checks: list[dict], prompt: str) -> str:
         if not names:
             names = [str(plugin.get("name", "")).strip() for plugin in matched_plugins if plugin.get("name")]
         if names:
-            lines.append("Try these: " + ", ".join(dict.fromkeys(names)[:4]))
+            lines.append("Try these: " + ", ".join(list(dict.fromkeys(names))[:4]))
         if lang:
             count = len(matched_plugins)
             verb = "matches" if count == 1 else "match"
