@@ -108,10 +108,16 @@ def language_aliases(lang: str) -> list[str]:
 NUVIO_INDEX_URL = "https://nuvio-plugin-library.vercel.app/api/notion/326981dcb87e80f6b9f6f23469a00fd3"
 NUVIO_FALLBACK_PROVIDERS = [
     {"name": "Eclipsia", "language": "Multi language", "url": "https://codeberg.org/api/v1/repos/eclipsia/nuvio-plugin/raw/manifest.json"},
+    {"name": "CENSORED", "language": "Multi language", "url": "https://codeberg.org/CENSORED/Nuvio-Plugin/raw/branch/main/manifest.json"},
     {"name": "Michat88", "language": "Multi language", "url": "https://raw.githubusercontent.com/michat88/nuvio-providers/refs/heads/main/manifest.json"},
-    {"name": "Gowaru", "language": "French", "url": "https://raw.githubusercontent.com/Gowaru/gowaru-nuvio-providers/refs/heads/main/manifest.json"},
-    {"name": "Kamirama", "language": "Portuguese (BR)", "url": "https://raw.githubusercontent.com/kaminarizz/Kamirama-Plugin/main/manifest.json"},
     {"name": "Kabir", "language": "Multi language", "url": "https://raw.githubusercontent.com/PirateZoro9/asura-providers/refs/heads/main/manifest.json"},
+    {"name": "Spidey", "language": "Tamil", "url": "https://raw.githubusercontent.com/Abinanthankv/NuvioRepo/refs/heads/master/manifest.json"},
+    {"name": "Kamirama", "language": "Portuguese (BR)", "url": "https://raw.githubusercontent.com/kaminarizz/Kamirama-Plugin/main/manifest.json"},
+    {"name": "Saimuelbr", "language": "Portuguese (BR)", "url": "https://raw.githubusercontent.com/saimuelbr/saimuel-nuvio-repo/refs/heads/main/manifest.json"},
+    {"name": "Gowaru", "language": "French", "url": "https://raw.githubusercontent.com/Gowaru/gowaru-nuvio-providers/refs/heads/main/manifest.json"},
+    {"name": "Turkish Nuvio", "language": "Turkish", "url": "https://raw.githubusercontent.com/fmustafayaman/turkish-nuvio/main/manifest.json"},
+    {"name": "MoonCrown", "language": "Turkish", "url": "https://raw.githubusercontent.com/mooncrown04/nuviotr/refs/heads/main/manifest.json"},
+    {"name": "Wekmed", "language": "Turkish", "url": "https://raw.githubusercontent.com/Wekmed/nuvio/refs/heads/main/manifest.json"},
     {"name": "Adrianjael", "language": "Latino", "url": "https://raw.githubusercontent.com/adrianjael/pluggin-latino/refs/heads/main/manifest.json"},
 ]
 LANGUAGE_HINTS = ("spanish","español","espanol","es","castellano","french","francais","français","italian","italiano","german","deutsch","japanese","nihongo","portuguese","brazil","brazilian","korean","chinese","mandarin","arabic","hindi","urdu","bengali","tamil","telugu","malayalam","indonesian","thai","vietnamese","turkish","russian","polish","dutch","swedish","norwegian","danish","finnish","greek","hebrew","filipino","english")
@@ -2407,11 +2413,17 @@ def notion_links(value) -> list[str]:
     return out
 
 async def nuvio_index_providers() -> list[dict]:
-    try:
-        data = await fetch_json(NUVIO_INDEX_URL, headers=WEB_HEADERS, timeout=15)
-    except Exception as e:
-        logging.warning(f"Nuvio index failed: {e}")
-        return []
+    data = None
+    for attempt in range(3):
+        try:
+            data = await fetch_json(NUVIO_INDEX_URL, headers=WEB_HEADERS, timeout=15)
+            if isinstance(data, dict):
+                break
+        except Exception as e:
+            if attempt == 2:
+                logging.warning(f"Nuvio index failed: {e}")
+            else:
+                await asyncio.sleep(0.5 * (attempt + 1))
     if not isinstance(data, dict):
         return []
     providers = []
@@ -2531,19 +2543,52 @@ def format_nuvio_checks(checks: list[dict], prompt: str) -> str:
     verified = [check for check in checks if check.get("ok")]
     if not verified:
         return "I checked the Nuvio Plugin Library but couldn't verify a working manifest right now."
-    verified.sort(key=lambda check: (-check.get("count", 0), check.get("url", "")))
-    first = verified[0]
-    lines = [
-        f"Verified Nuvio provider: {first['url']}",
-        f"{first['count']} scrapers checked.",
+    lang = language_hint(prompt)
+    verified.sort(key=lambda check: (
+        -nuvio_match_count(check, prompt, lang),
+        -check.get("count", 0),
+        check.get("url", ""),
+    ))
+    filtered = bool(lang or content_intents(prompt))
+    top = []
+    seen_hosts = set()
+    for check in verified:
+        if filtered and nuvio_match_count(check, prompt, lang) == 0:
+            continue
+        host = urlparse(check.get("url", "")).netloc
+        if host in seen_hosts:
+            continue
+        top.append(check)
+        seen_hosts.add(host)
+        if len(top) >= 3:
+            break
+    if not top:
+        return "No verified Nuvio provider matched that language and content type."
+    lines = [f"Verified Nuvio provider{'s' if len(top) > 1 else ''}:"]
+    for check in top:
+        host = urlparse(check.get("url", "")).netloc
+        label = check.get("repo_name") or host
+        count = nuvio_match_count(check, prompt, lang) if filtered else check.get("count", 0)
+        suffix = f" {count} matching scraper{'s' if count != 1 else ''}" if filtered else f" {count} scrapers"
+        lines.append(f"- {label} ({host}): {check['url']} —{suffix}")
+    first = top[0]
+    matched_plugins = [
+        plugin for plugin in first.get("plugins", [])
+        if isinstance(plugin, dict) and nuvio_plugin_matches(plugin, prompt, lang)
     ]
-    names = pick_plugin_names(first.get("plugins") or first.get("names", []), prompt)
-    if not names:
-        names = fallback_plugin_names(first, prompt)
-    if names:
-        lines.append("Try these: " + ", ".join(names))
+    if matched_plugins:
+        names = pick_plugin_names(matched_plugins, prompt)
+        if names:
+            lines.append("Try these: " + ", ".join(names))
+        if lang:
+            count = len(matched_plugins)
+            verb = "matches" if count == 1 else "match"
+            noun = "scraper" if count == 1 else "scrapers"
+            lines.append(f"{count} {noun} {verb} {lang.capitalize()}.")
+    else:
+        lines.append("No scraper in the verified manifests matched that language and content type.")
     languages = []
-    for plugin in first.get("plugins") or []:
+    for plugin in matched_plugins:
         value = str(plugin.get("language") or "").strip()
         if value and value.lower() not in {item.lower() for item in languages}:
             languages.append(value)
@@ -2551,7 +2596,7 @@ def format_nuvio_checks(checks: list[dict], prompt: str) -> str:
         lines.append("Languages: " + ", ".join(languages[:6]))
     if first.get("mature"):
         lines.append("Mature content: yes")
-    lines.append("Add the manifest URL in Sanin's Nuvio plugin section, enable the scrapers, then search.")
+    lines.append("Add a manifest URL in Sanin's Nuvio plugin section, enable the scrapers, then search.")
     return "\n".join(lines)
 
 async def nuvio_repo_recommendation(prompt: str) -> str:
