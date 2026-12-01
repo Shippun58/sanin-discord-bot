@@ -10,7 +10,7 @@ This manual is written for support and bot use. It covers the paths that exist i
 - Streams come from installed extensions or add-ons, or from your own downloads.
 - Anime tracking uses AniList or MAL. Anime catalogues can also come from extensions or native providers.
 - Movie and TV tracking uses Simkl and metadata from TMDB.
-- Movie and TV streams come from CloudStream sources and Stremio add-ons.
+- Movie and TV streams come from CloudStream (CS3) sources, Stremio add-ons, and Nuvio plugins.
 - The app has two main modes: Anime and Movie & TV. They do not use the same home screen, library, or player.
 - The anime player is the full custom player. The Movie & TV player is a much simpler ExoPlayer screen.
 - If video is black, the most useful fixes are usually, in this order: switch source/server, change Video output to TextureView, change Decoder to Hardware+ or Software, restart playback, then capture logs.
@@ -100,7 +100,7 @@ Movie & TV mode then uses the TMDB/Simkl home, TMDB discovery, TMDB library, TMD
 
 The Movie & TV "source" in the Media Tracker sheet is usually a metadata/catalogue source. It is not the same as the playback server you choose later on the watch screen.
 
-Anime streaming sources are chosen on the anime watch screen. Movie and TV playback sources are chosen from CloudStream plugins and Stremio add-ons on the TMDB watch screen.
+Anime streaming sources are chosen on the anime watch screen. Movie and TV playback sources are chosen from CloudStream (CS3) plugins, Stremio add-ons, and Nuvio plugins on the TMDB watch screen.
 
 ### Rescue mode
 
@@ -399,29 +399,26 @@ The Settings root has six sections:
 - Downloads
 - Utilities
 
-Extension management is under:
+## Adding an extension, plugin, or add-on
 
-`Settings > Utilities > Management > Extension Manager`
+Open the avatar side rail, look for the Extensions entry, and tap it. Choose the provider you want to use: Aniyomi for anime sources, CS3/CloudStream for movie and TV plugins, Stremio for add-ons, or Nuvio for Nuvio plugins. Tap the chosen provider to open its list.
 
-The Utilities Management screen is titled Extensions and contains:
+To add a repository, manifest, or add-on URL, check the top-left corner for the book icon and tap it. Paste the URL there. Then search for the extension, plugin, or add-on you want and install it from the results.
 
-- Extension Manager
-- Add-ons
-- Cache Manager
-- Log Manager
+Tip: use the content filter and language filter buttons on the list to narrow results by anime, movie, TV, cartoon, live content, and language. Only add repositories you trust, and enable the source after installing it.
 
-The right-rail Extensions button opens the main extension browser.
+Each provider mode has Installed and Available lists. The legacy Add-ons entry under Utilities is not the place to install modern streaming add-ons.
 
-### Extension modes
+### Extension providers
 
-The Extensions screen has four modes:
+The Extensions screen has four provider choices:
 
 - Aniyomi
-- CloudStream
+- CS3 / CloudStream
 - Stremio
 - Nuvio
 
-Use the mode toggle. Each mode has Installed and Available tabs.
+The provider choice decides what kind of link you need: an Aniyomi repo, a CS3/CloudStream repo, a Stremio manifest URL, or a Nuvio manifest URL.
 
 ### Aniyomi extensions
 
@@ -440,10 +437,10 @@ CloudStream sources are used mainly for Movie & TV playback, and can also appear
 
 CloudStream has no sites installed by default. If Movie & TV says there are no sources:
 
-1. Open Extensions.
-2. Switch the mode to CloudStream.
-3. Open Available.
-4. Add a trusted CloudStream repository.
+1. Open the avatar side rail and tap Extensions.
+2. Choose CS3/CloudStream.
+3. Tap the top-left book icon and paste a trusted CloudStream repository URL.
+4. Search for the plugin you want; use the content and language filters if needed.
 5. Install one or more source extensions.
 6. Return to the title and refresh.
 
@@ -451,7 +448,7 @@ CloudStream installed sources support reorder, update checks, per-source update,
 
 ### Stremio add-ons
 
-Stremio add-ons are managed in the Stremio mode of the Extensions screen. The Add-ons entry under Utilities is not the place to install Stremio add-ons.
+Stremio add-ons are managed in the Stremio provider of the Extensions screen. Open the top-left book icon to paste a manifest URL, then search the add-on you want. The Add-ons entry under Utilities is not the place to install Stremio add-ons.
 
 Stremio sources can supply catalogs, metadata, streams, and subtitles. A Stremio add-on must support the relevant resource and media type. If it only provides catalogs, it will not provide playback streams.
 
@@ -459,7 +456,7 @@ The app includes a Stremio community add-on catalog endpoint and uses the `strem
 
 ### Nuvio plugins
 
-Nuvio plugins are managed in the Nuvio mode of the Extensions screen. Add a provider by its manifest URL, enable the scrapers you want, then search inside Sanin. A manifest can contain scrapers for movies, TV, anime, cartoons, and live channels; check the scraper list before relying on one.
+Nuvio plugins are managed in the Nuvio provider of the Extensions screen. Open the top-left book icon and paste a provider manifest URL, then search inside Sanin. A manifest can contain scrapers for movies, TV, anime, cartoons, and live channels; use the content and language filters and check the scraper list before relying on one.
 
 ### Add-ons screen
 

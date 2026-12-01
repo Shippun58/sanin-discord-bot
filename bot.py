@@ -228,8 +228,8 @@ Sanin support
 Sanin app facts
 - It does not host media. Streams come from installed extensions/add-ons or local downloads.
 - Anime mode uses AniList or MAL. Movie & TV mode uses Simkl for tracking and TMDB for metadata. They have different home, library, search, and player screens.
-- Extensions are under Settings > Utilities > Management > Extension Manager, and the right-rail Extensions button. Modes are Aniyomi, CloudStream, Stremio, and Nuvio.
-- Anime sources are Aniyomi extensions or native parsers. Movie & TV sources are CloudStream plugins, Stremio add-ons, and Nuvio plugins. CloudStream has no sites installed by default.
+- Extensions are opened from the avatar side rail: tap the avatar, open the side rail, tap Extensions, choose Aniyomi, CS3/CloudStream, Stremio, or Nuvio, then tap that provider. The top-left book icon opens the add-repository/manifest URL field; the provider lists have content and language filters.
+- Anime sources are Aniyomi extensions or native parsers. Movie & TV sources are CloudStream (CS3) plugins, Stremio add-ons, and Nuvio plugins. CloudStream has no sites installed by default.
 - Settings > Utilities > Management > Add-ons is a legacy empty screen. Do not send users there for streams.
 - The anime player has gestures, subtitles, speed, PiP, and decoder controls. The Movie & TV player is simple ExoPlayer with far fewer controls.
 - Samsung/LG TVs cannot install Android APKs. Use an Android TV box, Google TV device, or Fire TV Stick.
@@ -3378,12 +3378,12 @@ GUIDE_SECTIONS = {
         "description": (
             "Sanin does not host or provide streams. Playback depends on the extensions and repositories you add.\n\n"
             "**Open the extension manager**\n"
-            "Use the right-rail Extensions button, or open Settings > Utilities > Management > Extension Manager.\n\n"
+            "Tap the avatar side rail, tap Extensions, choose Aniyomi, CS3/CloudStream, Stremio, or Nuvio, then tap that provider.\n\n"
             "**Add a repository**\n"
-            "1. Choose Aniyomi for anime, CloudStream for Movies and TV, or Stremio for add-ons.\n"
-            "2. Tap Add Repository.\n"
-            "3. Enter a trusted repo shortcode like `username/repo/branch`, or a raw `index.min.json` URL.\n"
-            "4. Install the extension you want, then pick a source or server from the title page.\n\n"
+            "1. Tap the book icon at the top left.\n"
+            "2. Paste a trusted repo, manifest, or add-on URL.\n"
+            "3. Search for the extension, plugin, or add-on you want.\n"
+            "4. Use the content and language filters, install it, then pick a source or server from the title page.\n\n"
             "**Important**\n"
             "CloudStream has no sites installed by default. The Add-ons screen is legacy and empty, so do not install streams there. Only add repositories you trust. If a repo will not load, try a VPN."
         ),
