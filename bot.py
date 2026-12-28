@@ -713,9 +713,9 @@ def hydrate_session(session_key: str, memory: dict):
 async def record_exchange(session_key: str, user_prompt: str, reply: str, user_id=None, user_name: str = "", channel_name: str = ""):
     add_to_history(session_key, "user", user_prompt)
     add_to_history(session_key, "assistant", reply)
-    await maybe_compact_session(session_key, user_id=user_id, user_name=user_name, channel_name=channel_name)
+    await maybe_compact_session(session_key, user_prompt=user_prompt, user_id=user_id, user_name=user_name, channel_name=channel_name)
 
-async def maybe_compact_session(session_key: str, user_id=None, user_name: str = "", channel_name: str = ""):
+async def maybe_compact_session(session_key: str, user_prompt: str = "", user_id=None, user_name: str = "", channel_name: str = ""):
     history = conversation_history[session_key]
     if len(history) < MAX_HISTORY and user_id is None:
         return
