@@ -1,6 +1,8 @@
 import os
 import sys
 import re
+import copy
+import inspect
 import json
 import base64
 import time
@@ -417,10 +419,11 @@ def manual_context(prompt: str) -> str:
 # CONVERSATION MEMORY (Per User/Channel)
 # ==========================================
 conversation_history = defaultdict(list)
+channel_history = defaultdict(list)
 hydrated_sessions = set()
-MAX_HISTORY = 10
-COMPACT_OLD_COUNT = 6
-COMPACT_KEEP_COUNT = 4
+MAX_HISTORY = 24
+COMPACT_OLD_COUNT = 12
+COMPACT_KEEP_COUNT = 12
 compaction_lock = asyncio.Lock()
 
 def add_to_history(channel_id: int, role: str, content: str):
@@ -433,6 +436,7 @@ def add_to_history(channel_id: int, role: str, content: str):
 # OWNER LEARNED MEMORY
 # ==========================================
 memory_cache = {"data": None, "checked_at": 0.0}
+memory_lock = asyncio.Lock()
 
 def is_owner(user) -> bool:
     if user is None:
@@ -562,17 +566,18 @@ def normalize_memory(data) -> dict:
             if isinstance(msg, dict) and msg.get("role") in ("user", "assistant") and msg.get("content"):
                 recent.append({"role": msg["role"], "content": str(msg["content"])[:2000]})
         clean_sessions[str(key)] = {
-            "summary": str(value.get("summary", ""))[:2000],
+            "summary": str(value.get("summary", ""))[:4000],
             "recent": recent[-MAX_HISTORY:],
         }
     data["sessions"] = clean_sessions
     return data
 
-async def load_memory() -> dict:
+async def load_memory(force: bool = False, require_remote: bool = False) -> dict:
     now = time.time()
-    if memory_cache["data"] is not None and now - memory_cache["checked_at"] < 60:
-        return normalize_memory(memory_cache["data"])
+    if not force and memory_cache["data"] is not None and now - memory_cache["checked_at"] < 60:
+        return normalize_memory(copy.deepcopy(memory_cache["data"]))
     data = {"facts": [], "users": {}, "sessions": {}}
+    remote_ok = False
     if GH_TOKEN:
         url = f"https://api.github.com/repos/{MEMORY_REPO}/contents/memory.json"
         try:
@@ -582,20 +587,23 @@ async def load_memory() -> dict:
                         raw = await resp.json()
                         decoded = base64.b64decode(raw.get("content", "")).decode("utf-8", errors="replace")
                         data = normalize_memory(json.loads(decoded))
+                        remote_ok = True
                     else:
                         logging.warning(f"Memory load returned {resp.status}")
         except Exception as e:
             logging.warning(f"Memory load failed: {e}")
-    if not data["facts"] and not data["users"]:
+    if require_remote and not remote_ok:
+        raise RuntimeError("Remote memory unavailable")
+    if not data["facts"] and not data["users"] and not data.get("sessions"):
         try:
             data = normalize_memory(json.loads(LOCAL_MEMORY_FILE.read_text(encoding="utf-8")))
         except Exception:
             pass
-    memory_cache.update(data=data, checked_at=now)
-    return normalize_memory(data)
+    memory_cache.update(data=copy.deepcopy(data), checked_at=now)
+    return copy.deepcopy(data)
 
 async def save_memory(data: dict) -> bool:
-    data = normalize_memory(data)
+    data = normalize_memory(copy.deepcopy(data))
     payload = json.dumps(data, ensure_ascii=False, indent=2)
     if GH_TOKEN:
         url = f"https://api.github.com/repos/{MEMORY_REPO}/contents/memory.json"
@@ -624,8 +632,27 @@ async def save_memory(data: dict) -> bool:
         except Exception as e:
             logging.warning(f"Local memory save failed: {e}")
             return False
-    memory_cache.update(data=data, checked_at=time.time())
+    memory_cache.update(data=copy.deepcopy(data), checked_at=time.time())
     return True
+
+async def mutate_memory(change) -> bool:
+    for attempt in range(3):
+        try:
+            async with memory_lock:
+                data = await load_memory(force=True, require_remote=bool(GH_TOKEN))
+                result = change(data)
+                if inspect.isawaitable(result):
+                    result = await result
+                if result is False:
+                    return True
+                if await save_memory(data):
+                    return True
+        except RuntimeError as e:
+            logging.warning(f"Memory update aborted: {e}")
+            return False
+        if attempt < 2:
+            await asyncio.sleep(0.3)
+    return False
 
 def simple_conversation_summary(messages: list) -> str:
     lines = []
@@ -685,18 +712,20 @@ async def maybe_compact_session(session_key: str):
             return
         old = [dict(msg) for msg in history[:COMPACT_OLD_COUNT]]
         remaining = [dict(msg) for msg in history[-COMPACT_KEEP_COUNT:]]
-        memory = await load_memory()
-        session = (memory.get("sessions") or {}).setdefault(session_key, {})
-        previous = str(session.get("summary", ""))
-        try:
-            new_summary = await asyncio.wait_for(generate_conversation_summary(old, previous), timeout=20)
-        except Exception as e:
-            logging.warning(f"Summary generation timed out/failed: {e}")
-            new_summary = simple_conversation_summary(old)
-        combined = (previous + "\n" + new_summary).strip()[:2000]
-        session["summary"] = redact_sensitive(sanitize_sanin_links(combined))
-        session["recent"] = remaining
-        if await save_memory(memory):
+
+        async def apply_compaction(data):
+            session = (data.get("sessions") or {}).setdefault(session_key, {})
+            previous = str(session.get("summary", ""))
+            try:
+                new_summary = await asyncio.wait_for(generate_conversation_summary(old, previous), timeout=20)
+            except Exception as e:
+                logging.warning(f"Summary generation timed out/failed: {e}")
+                new_summary = simple_conversation_summary(old)
+            combined = (previous + "\n" + new_summary).strip()[:4000]
+            session["summary"] = redact_sensitive(sanitize_sanin_links(combined))
+            session["recent"] = remaining
+
+        if await mutate_memory(apply_compaction):
             conversation_history[session_key] = remaining
             logging.info(f"Compacted session {session_key} into memory.json")
         else:
@@ -720,13 +749,15 @@ async def remember_user(user, fact: str) -> bool:
     fact = fact.strip()
     if not fact:
         return False
-    data = await load_memory()
-    entry = data["users"].setdefault(str(user.id), {"name": getattr(user, "display_name", str(user)), "facts": []})
-    entry["name"] = getattr(user, "display_name", entry.get("name", str(user)))
-    if fact in entry["facts"]:
-        return False
-    entry["facts"] = (entry["facts"] + [fact])[-20:]
-    return await save_memory(data)
+
+    def apply(data):
+        entry = data["users"].setdefault(str(user.id), {"name": getattr(user, "display_name", str(user)), "facts": []})
+        entry["name"] = getattr(user, "display_name", entry.get("name", str(user)))
+        if fact in entry["facts"]:
+            return False
+        entry["facts"] = (entry["facts"] + [fact])[-20:]
+
+    return await mutate_memory(apply)
 
 def detect_tone(content: str) -> str:
     low = content.lower()
@@ -746,13 +777,15 @@ async def remember_tone(user, tone: str) -> bool:
     tone = tone.strip()
     if not tone:
         return False
-    data = await load_memory()
-    entry = data["users"].setdefault(str(user.id), {"name": getattr(user, "display_name", str(user)), "facts": [], "tone": ""})
-    entry["name"] = getattr(user, "display_name", entry.get("name", str(user)))
-    if entry.get("tone") == tone:
-        return False
-    entry["tone"] = tone
-    return await save_memory(data)
+
+    def apply(data):
+        entry = data["users"].setdefault(str(user.id), {"name": getattr(user, "display_name", str(user)), "facts": [], "tone": ""})
+        entry["name"] = getattr(user, "display_name", entry.get("name", str(user)))
+        if entry.get("tone") == tone:
+            return False
+        entry["tone"] = tone
+
+    return await mutate_memory(apply)
 
 # ==========================================
 # AI ENGINE: MULTI-PROVIDER KEY ROTATION
@@ -3016,13 +3049,13 @@ def parse_intent_label(text: str) -> str:
 
 async def classify_prompt_intent(session_key: str, prompt: str, summary: str = "", prior: str | None = None) -> str:
     context = []
-    for entry in conversation_history.get(session_key, [])[-6:]:
+    for entry in conversation_history.get(session_key, [])[-10:]:
         role = "User" if entry.get("role") == "user" else "San"
-        content = str(entry.get("content", "")).replace("\n", " ")[:350]
+        content = str(entry.get("content", "")).replace("\n", " ")[:500]
         if content:
             context.append(f"{role}: {content}")
     if summary:
-        context.append(f"Summary: {summary[:700]}")
+        context.append(f"Summary: {summary[:1200]}")
     if prior:
         context.append(f"San's last reply: {prior[:350]}")
     system = (
@@ -3931,6 +3964,13 @@ async def on_message(message: discord.Message):
     if message.author.bot:
         return
 
+    channel_text = message.clean_content.strip()
+    if channel_text:
+        channel_entries = channel_history[message.channel.id]
+        channel_entries.append(f"{getattr(message.author, 'display_name', str(message.author))}: {channel_text[:300]}")
+        if len(channel_entries) > 20:
+            channel_history[message.channel.id] = channel_entries[-20:]
+
     is_mentioned = bot.user in message.mentions
     is_reply_to_bot = False
     reply_context = ""
@@ -3963,11 +4003,13 @@ async def on_message(message: discord.Message):
             clean = "Hello!"
         if reply_context or referenced_prompt:
             debug_chat("ctx", message.channel.id, message.author.display_name, reply_context or referenced_prompt)
-        channel_context = ""
+        channel_context = "\n".join(channel_history[message.channel.id][-8:-1])
         if is_mentioned and not referenced_prompt and not reply_context and wants_recent_context(clean):
-            channel_context = await fetch_channel_context(message.channel, message)
-            if channel_context:
-                debug_chat("ctx", message.channel.id, message.author.display_name, "[channel] " + channel_context)
+            fetched = await fetch_channel_context(message.channel, message)
+            if fetched:
+                channel_context = (channel_context + "\n" + fetched).strip() if channel_context else fetched
+        if channel_context:
+            debug_chat("ctx", message.channel.id, message.author.display_name, "[channel] " + channel_context[:1500])
         debug_chat("in", message.channel.id, message.author.display_name, clean)
         fact = extract_user_fact(message.clean_content)
         if fact:
@@ -3987,6 +4029,10 @@ async def on_message(message: discord.Message):
                 await message.channel.send(chunks[0])
                 for chunk in chunks[1:]:
                     await message.channel.send(chunk)
+                sanitized_reply = re.sub(r"\s+", " ", reply_text).strip()[:300]
+                channel_history[message.channel.id].append(f"San: {sanitized_reply}")
+                if len(channel_history[message.channel.id]) > 20:
+                    channel_history[message.channel.id] = channel_history[message.channel.id][-20:]
         return
 
     await bot.process_commands(message)
@@ -4062,13 +4108,14 @@ async def learn_prefix_cmd(ctx, *, fact: str):
     if not fact:
         await ctx.reply("Give me something to remember.")
         return
-    data = await load_memory()
-    if target:
-        entry = data["users"].setdefault(str(target.id), {"name": target.display_name, "facts": []})
-        entry["facts"].append(fact)
-    else:
-        data["facts"].append(fact)
-    if await save_memory(data):
+    def apply(data):
+        if target:
+            entry = data["users"].setdefault(str(target.id), {"name": target.display_name, "facts": []})
+            entry["facts"].append(fact)
+        else:
+            data["facts"].append(fact)
+
+    if await mutate_memory(apply):
         await ctx.reply(f"Saved for {target.display_name if target else 'everyone'}.")
     else:
         await ctx.reply("Couldn't save that right now.")
@@ -4078,14 +4125,20 @@ async def forget_prefix_cmd(ctx, number: int):
     if not is_owner(ctx.author):
         await ctx.reply("Owner only.")
         return
-    data = await load_memory()
     target = ctx.message.mentions[0] if ctx.message.mentions else None
-    facts = data["users"].get(str(target.id), {}).get("facts", []) if target else data["facts"]
+    preview = await load_memory()
+    facts = preview["users"].get(str(target.id), {}).get("facts", []) if target else preview["facts"]
     if not 1 <= number <= len(facts):
         await ctx.reply(f"Give a number from 1 to {len(facts)}. Check with !memory.")
         return
-    removed = facts.pop(number - 1)
-    if await save_memory(data):
+    removed = facts[number - 1]
+
+    def apply(data):
+        items = data["users"].get(str(target.id), {}).get("facts", []) if target else data["facts"]
+        if 1 <= number <= len(items):
+            items.pop(number - 1)
+
+    if await mutate_memory(apply):
         await ctx.reply(f"Forgot: {removed}")
     else:
         await ctx.reply("Couldn't save that right now.")
@@ -4311,11 +4364,14 @@ async def tone_prefix_cmd(ctx, *, description: str):
     if not description:
         await ctx.reply("Give me a style to remember.")
         return
-    data = await load_memory()
-    entry = data["users"].setdefault(str(target.id if target else ctx.author.id), {"name": (target or ctx.author).display_name, "facts": [], "tone": ""})
-    entry["tone"] = description
-    if await save_memory(data):
-        await ctx.reply(f"Saved style for {entry['name']}.")
+    user = target or ctx.author
+
+    def apply(data):
+        entry = data["users"].setdefault(str(user.id), {"name": user.display_name, "facts": [], "tone": ""})
+        entry["tone"] = description
+
+    if await mutate_memory(apply):
+        await ctx.reply(f"Saved style for {user.display_name}.")
     else:
         await ctx.reply("Couldn't save that right now.")
 
@@ -4405,13 +4461,14 @@ async def learn_slash(interaction: discord.Interaction, fact: str, user: discord
     if not fact:
         await interaction.followup.send("Give me something to remember.", ephemeral=True)
         return
-    data = await load_memory()
-    if user:
-        entry = data["users"].setdefault(str(user.id), {"name": user.display_name, "facts": []})
-        entry["facts"].append(fact)
-    else:
-        data["facts"].append(fact)
-    if await save_memory(data):
+    def apply(data):
+        if user:
+            entry = data["users"].setdefault(str(user.id), {"name": user.display_name, "facts": []})
+            entry["facts"].append(fact)
+        else:
+            data["facts"].append(fact)
+
+    if await mutate_memory(apply):
         await interaction.followup.send(f"Saved for {user.display_name if user else 'everyone'}.", ephemeral=True)
     else:
         await interaction.followup.send("Couldn't save that right now.", ephemeral=True)
@@ -4424,13 +4481,19 @@ async def forget_slash(interaction: discord.Interaction, number: int, user: disc
         await interaction.response.send_message("Owner only.", ephemeral=True)
         return
     await interaction.response.defer(ephemeral=True)
-    data = await load_memory()
-    facts = data["users"].get(str(user.id), {}).get("facts", []) if user else data["facts"]
+    preview = await load_memory()
+    facts = preview["users"].get(str(user.id), {}).get("facts", []) if user else preview["facts"]
     if not 1 <= number <= len(facts):
         await interaction.followup.send(f"Give a number from 1 to {len(facts)}. Check with /memory.", ephemeral=True)
         return
-    removed = facts.pop(number - 1)
-    if await save_memory(data):
+    removed = facts[number - 1]
+
+    def apply(data):
+        items = data["users"].get(str(user.id), {}).get("facts", []) if user else data["facts"]
+        if 1 <= number <= len(items):
+            items.pop(number - 1)
+
+    if await mutate_memory(apply):
         await interaction.followup.send(f"Forgot: {removed}", ephemeral=True)
     else:
         await interaction.followup.send("Couldn't save that right now.", ephemeral=True)
@@ -4501,10 +4564,12 @@ async def tone_slash(interaction: discord.Interaction, description: str, user: d
         await interaction.followup.send("Give me a style to remember.", ephemeral=True)
         return
     target = user or interaction.user
-    data = await load_memory()
-    entry = data["users"].setdefault(str(target.id), {"name": target.display_name, "facts": [], "tone": ""})
-    entry["tone"] = description
-    if await save_memory(data):
+
+    def apply(data):
+        entry = data["users"].setdefault(str(target.id), {"name": target.display_name, "facts": [], "tone": ""})
+        entry["tone"] = description
+
+    if await mutate_memory(apply):
         await interaction.followup.send(f"Saved style for {target.display_name}.", ephemeral=True)
     else:
         await interaction.followup.send("Couldn't save that right now.", ephemeral=True)
