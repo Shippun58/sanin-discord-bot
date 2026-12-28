@@ -607,7 +607,7 @@ async def load_memory(force: bool = False, require_remote: bool = False) -> dict
             logging.warning(f"Memory load failed: {e}")
     if require_remote and not remote_ok:
         raise RuntimeError("Remote memory unavailable")
-    if not data["facts"] and not data["users"] and not data.get("sessions"):
+    if not data["facts"] and not data["users"] and not data.get("sessions") and not data.get("user_sessions"):
         try:
             data = normalize_memory(json.loads(LOCAL_MEMORY_FILE.read_text(encoding="utf-8")))
         except Exception:
@@ -731,7 +731,7 @@ async def maybe_compact_session(session_key: str, user_prompt: str = "", user_id
 
         async def apply_compaction(data):
             if do_compact:
-                session = (data.get("sessions") or {}).setdefault(session_key, {})
+                session = data.setdefault("sessions", {}).setdefault(session_key, {})
                 previous = str(session.get("summary", ""))
                 try:
                     new_summary = await asyncio.wait_for(generate_conversation_summary(old, previous), timeout=20)
@@ -742,7 +742,7 @@ async def maybe_compact_session(session_key: str, user_prompt: str = "", user_id
                 session["summary"] = redact_sensitive(sanitize_sanin_links(combined))
                 session["recent"] = remaining
             if user_id is not None:
-                entry = (data.get("user_sessions") or {}).setdefault(str(user_id), {"summary": "", "topics": []})
+                entry = data.setdefault("user_sessions", {}).setdefault(str(user_id), {"summary": "", "topics": []})
                 topic = f"[{location}] {speaker}: {redact_sensitive(sanitize_sanin_links(re.sub(r'\s+', ' ', user_prompt).strip()))[:180]}"
                 topics = (entry.get("topics") or []) + [topic]
                 if len(topics) > 6:
