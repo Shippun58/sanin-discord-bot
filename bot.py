@@ -359,7 +359,20 @@ MANUAL_RULES = (
     ("22.", r"\b(crash|crash(es|ing)?|error)\b"),
 )
 
+APP_COMPARISON_NAMES = ("sanin", "zangetsu", "nuvio", "stremio", "dantotsu", "anikku", "aniyomi", "cloudstream", "tachiyomi", "mihon")
+APP_COMPARISON_CUE = r"\b(?:better than|what makes\b.{0,60}\bbetter|why should i|why pick|why choose|compared? to|compare\b.{0,40}\b(?:with|to|against)|difference between|instead of|rather than|vs\.?|versus)\b"
+
+def is_app_comparison(prompt: str) -> bool:
+    lower = prompt.lower()
+    if not any(re.search(rf"(?<![a-z0-9]){re.escape(name)}(?![a-z0-9])", lower) for name in APP_COMPARISON_NAMES):
+        return False
+    if re.search(r"\b(?:repos?|plugins?|add-?ons?|extensions?|scrapers?)\b", lower) and not re.search(r"\b(?:better than|why should i|why pick|why choose|vs\.?|versus)\b", lower):
+        return False
+    return bool(re.search(APP_COMPARISON_CUE, lower))
+
 def manual_context(prompt: str) -> str:
+    if is_app_comparison(prompt):
+        return ""
     sections = load_manual_sections()
     if not sections:
         return ""
@@ -1783,7 +1796,7 @@ def is_correction_followup(prompt: str) -> bool:
 
 def asks_extension_repo(prompt: str) -> bool:
     lower = prompt.lower()
-    if wants_sanin_links(prompt):
+    if wants_sanin_links(prompt) or is_app_comparison(prompt):
         return False
     if "nuvio" in lower:
         return True
@@ -3194,7 +3207,7 @@ async def get_ai_response(channel_id: int, user_name: str, user_prompt: str, con
     formatted_messages = [{"role": "system", "content": system_prompt}]
     for msg in conversation_history[session_key]:
         formatted_messages.append(msg)
-    if prior:
+    if prior and not social_chat:
         user_content = f"Previous message from San: {prior}\n{user_prompt}"
     else:
         user_content = user_prompt
