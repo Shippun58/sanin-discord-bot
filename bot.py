@@ -250,7 +250,7 @@ Accuracy
 - Answer directly. If a current number is not in the data, give your best knowledge-based answer and flag it as possibly outdated instead of telling the user where to look.
 - Treat short follow-ups and replies as continuations of the conversation. When someone asks "what about X" or replies to your last message, stay on the same topic and resolve X against the previous exchange instead of answering the words literally.
 - Before answering, analyze the text and recent context. Phrases like "is it good", "worth it", "how was it", or complaints are not titles; resolve them to the last discussed work. Only treat a plausible title-like phrase as a new media lookup.
-- Never name a specific extension, plugin, or add-on unless it appears in verified data, the manual, or a manifest that was actually checked. If it is missing or removed, say that plainly and tell them to test the repo themselves.
+- Never name a specific extension, plugin, or add-on unless it appears in verified data, the manual, or a manifest that was actually checked in this conversation. If a manifest was not checked, do not invent or recall names; give the verified repo URL only and tell them to inspect its manifest. If it is missing or removed, say that plainly and tell them to test the repo themselves.
 - If asked where or how to watch a title, give steps inside Sanin. Never recommend Netflix, Hulu, Crunchyroll, Prime Video, JustWatch, or any other app/site unless the user explicitly asks for non-Sanin options.
 - If a plot detail, form, chapter, or ability is not confirmed by verified data, say it is unconfirmed or not in the manga/anime yet. Never invent new forms or events.
 - Never fabricate a link or present a guessed release date as fact.
@@ -1542,9 +1542,41 @@ def has_media_lookup_cue(prompt: str) -> bool:
         lower,
     ))
 
+CATEGORY_WORDS = ("documentar(?:y|ies)", "doc(?:s|umentaries)", "(?:asian|korean|chinese|japanese|thai|indian)?\\s*(?:kdrama|cdrama|jdrama|drama)", "anime", "donghua", "hentai", "sports?", "live tv", "cartoons?", "iptv", "nsfw", "4k")
+
+def is_category_word(prompt: str) -> bool:
+    text = prompt.lower().strip().rstrip("?!., ")
+    text = re.sub(r"^(?:and|what about|how about|give me|need|want)\s+", "", text)
+    terms = "|".join(CATEGORY_WORDS)
+    return bool(re.fullmatch(rf"(?:{terms})(?:\s+(?:only|plugin|plugins|repo|repos|addon|addons|extension|extensions|scrapers?))?", text))
+
+def is_repo_category_followup(prompt: str, session_key: str, channel_context: str = "") -> bool:
+    if not is_category_word(prompt) or asks_extension_repo(prompt):
+        return False
+    haystack = f"{channel_context} " + " ".join(
+        str(entry.get("content", ""))
+        for entry in conversation_history.get(session_key, [])[-10:]
+    )
+    lower = haystack.lower()
+    return any(k in lower for k in ("cloudstream", "stremio", "nuvio", "aniyomi", "plugin", "addon", "add-on", "repo", "extension", "scraper"))
+
+def repo_context_hint(session_key: str, channel_context: str = "") -> tuple[str, str]:
+    haystack = f"{channel_context} " + " ".join(
+        str(entry.get("content", ""))
+        for entry in conversation_history.get(session_key, [])[-10:]
+    )
+    lower = haystack.lower()
+    if "nuvio" in lower:
+        return "nuvio", "scraper"
+    if "stremio" in lower or "addon" in lower or "add-on" in lower:
+        return "stremio", "addon"
+    if "aniyomi" in lower:
+        return "aniyomi", "extension"
+    return "cloudstream", "plugin"
+
 def is_media_lookup_prompt(prompt: str) -> bool:
     lower = prompt.lower().strip()
-    if is_social_chat(prompt) or is_watch_request(prompt) or asks_extension_repo(prompt):
+    if is_category_word(prompt) or is_social_chat(prompt) or is_watch_request(prompt) or asks_extension_repo(prompt):
         return False
     if not has_media_lookup_cue(prompt):
         return False
@@ -2445,6 +2477,15 @@ def format_repo_checks(checks: list, prompt: str = "", preferred: list | None = 
         names = pick_plugin_names(first.get("plugins") or first.get("names", []), prompt, preferred)
         if not names and any(k in prompt_lower for k in ("plugin", "plugins", "extension", "extensions")) and not preferred:
             names = fallback_plugin_names(first, prompt)
+        niche = [(name, pattern) for name, pattern in content_intents(prompt) if name not in STRICT_CONTENT_KEYS]
+        if niche:
+            text_by_name = {}
+            for record in (first.get("plugins") or first.get("names", [])):
+                key = clean_plugin_name(record.get("name", "") if isinstance(record, dict) else str(record))
+                text_by_name[key] = (plugin_text(record) if isinstance(record, dict) else str(record)).lower()
+            names = [name for name in names if any(re.search(pattern, text_by_name.get(name, name.lower())) for _, pattern in niche)]
+            if not names:
+                lines.append("No plugin in that verified manifest matched " + ", ".join(label for label, _ in niche) + "; open the repo JSON to check manually.")
         if names and kind in ("mixed", "unknown"):
             kinds = {
                 clean_plugin_name(plugin.get("name", "")): plugin_content_kind(plugin)
@@ -2872,7 +2913,7 @@ async def github_manifest_search(prompt: str, lang: str = "", mode: str = "") ->
             break
     return urls[:8]
 
-async def repo_recommendation(prompt: str, facts: list | None = None) -> str | None:
+async def repo_recommendation(prompt: str, facts: list | None = None, recent_urls: list | None = None) -> str | None:
     if not asks_extension_repo(prompt):
         return None
     direct = REPO_URL_RE.search(prompt)
@@ -2926,6 +2967,9 @@ async def repo_recommendation(prompt: str, facts: list | None = None) -> str | N
         candidates = [YUZONO_ANIME_REPO]
     else:
         candidates = [PHISHER_REPO, CNC_REPO]
+    for url in (recent_urls or []):
+        if url not in candidates:
+            candidates.append(url)
     pages = []
     def add_urls(text: str):
         for url in extract_repo_urls(text):
@@ -2970,7 +3014,8 @@ async def repo_recommendation(prompt: str, facts: list | None = None) -> str | N
     elif lang:
         candidates = [url for url in candidates if not any(k in url.lower() for k in ("yuzono", "anime-repo", "stremio", "manifest.json"))]
     else:
-        candidates = [url for url in candidates if url in (PHISHER_REPO, CNC_REPO) or any(k in url.lower() for k in ("cloudstream", "cloud-stream", "cs3"))]
+        allowed = set(recent_urls or [])
+        candidates = [url for url in candidates if url in (PHISHER_REPO, CNC_REPO) or url in allowed or any(k in url.lower() for k in ("cloudstream", "cloud-stream", "cs3"))]
     if lang:
         aliases = REPO_LANGUAGE_ALIASES.get(lang.lower(), (lang.lower(),))
         candidates.sort(key=lambda url: 0 if any(alias in url.lower() for alias in aliases) else 1)
@@ -3139,6 +3184,7 @@ async def classify_prompt_intent(session_key: str, prompt: str, summary: str = "
         "moderation - asks to ban, kick, warn, timeout, or manage members\n"
         "other - a general factual, opinion, or how-to question that is not the above\n"
         "Use the recent context for short follow-ups. Do not treat reactions as lookups; a bare title or qualifier immediately after media discussion is a media_lookup."
+        " Bare genre or category words (documentary, kdrama, sports, anime, hentai) are not titles."
     )
     user = ("Recent context:\n" + ("\n".join(context) if context else "(none)") + f"\nCurrent message: {prompt[:1200]}\nLabel:").strip()
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
@@ -3186,6 +3232,15 @@ async def get_ai_response(channel_id: int, user_name: str, user_prompt: str, con
                     previous = re.sub(r"\s+", " ", previous).strip()
                 user_prompt = f"{previous} - {user_prompt}"
                 break
+    elif is_repo_category_followup(user_prompt, session_key, channel_context or ""):
+        platform, kind = repo_context_hint(session_key, channel_context or "")
+        user_prompt = f"{platform} {user_prompt.strip().rstrip('?!.')} {kind}"
+        original_prompt = user_prompt
+    recent_urls = []
+    for entry in reversed(conversation_history[session_key][-12:]):
+        recent_urls.extend(REPO_URL_RE.findall(str(entry.get("content", ""))))
+    recent_urls.extend(REPO_URL_RE.findall(str(channel_context or "")))
+    recent_urls = list(dict.fromkeys(recent_urls))[:6]
     media_context_title = recent_media_title(session_key)
     media_followup = bool(media_context_title) and not is_evaluative_followup(original_prompt) and (
         is_media_followup(original_prompt) or is_short_media_reference(original_prompt)
@@ -3232,7 +3287,7 @@ async def get_ai_response(channel_id: int, user_name: str, user_prompt: str, con
     if (asks_extension_repo(user_prompt) or repo_intent) and not setup_request:
         if status:
             await status()
-        repo_answer = await repo_recommendation(user_prompt, memory["facts"])
+        repo_answer = await repo_recommendation(user_prompt, memory["facts"], recent_urls=recent_urls)
         if repo_answer:
             await save_exchange(user_prompt, repo_answer)
             return repo_answer
