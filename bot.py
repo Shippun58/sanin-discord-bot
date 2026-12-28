@@ -1550,6 +1550,10 @@ def is_category_word(prompt: str) -> bool:
     terms = "|".join(CATEGORY_WORDS)
     return bool(re.fullmatch(rf"(?:{terms})(?:\s+(?:only|plugin|plugins|repo|repos|addon|addons|extension|extensions|scrapers?))?", text))
 
+def is_prior_answer_check(prompt: str) -> bool:
+    lower = prompt.lower().strip()
+    return bool(re.match(r"^(?:are|is|do|does|did|were|was)\s+(?:those|these|they|all\s+(?:3|three|of\s+them)|the\s+(?:\d+|three|first|last|listed|ones?))\b", lower))
+
 def is_repo_category_followup(prompt: str, session_key: str, channel_context: str = "") -> bool:
     if not is_category_word(prompt) or asks_extension_repo(prompt):
         return False
@@ -1891,7 +1895,7 @@ def is_correction_followup(prompt: str) -> bool:
 
 def asks_extension_repo(prompt: str) -> bool:
     lower = prompt.lower()
-    if wants_sanin_links(prompt) or is_app_comparison(prompt):
+    if wants_sanin_links(prompt) or is_app_comparison(prompt) or is_prior_answer_check(prompt):
         return False
     if "nuvio" in lower:
         return True
@@ -2252,6 +2256,7 @@ async def stremio_addons(prompt: str) -> tuple[list, bool]:
     skip_torrents = no_torrents_requested(prompt)
     lang = language_hint(prompt)
     content = content_intents(prompt)
+    niche = [(name, pattern) for name, pattern in content if name not in STRICT_CONTENT_KEYS]
     for item in data.get("addons", []):
         if not isinstance(item, dict):
             continue
@@ -2282,10 +2287,13 @@ async def stremio_addons(prompt: str) -> tuple[list, bool]:
             "nsfw": bool(item.get("nsfw") or manifest.get("mature")),
             "stars": item.get("stars"),
             "description": description[:120],
+            "niche_hits": sum(1 for _, pattern in niche if re.search(pattern, haystack)),
         })
-        if len(addons) >= 3:
-            break
-    return addons, True
+    if niche:
+        matching = [addon for addon in addons if addon["niche_hits"] > 0]
+        matching.sort(key=lambda addon: (-addon["niche_hits"], -(addon.get("stars") or 0)))
+        return matching[:3], True
+    return addons[:3], True
 
 def format_stremio_addons(addons: list) -> str:
     if not addons:
@@ -2485,7 +2493,8 @@ def format_repo_checks(checks: list, prompt: str = "", preferred: list | None = 
                 text_by_name[key] = (plugin_text(record) if isinstance(record, dict) else str(record)).lower()
             names = [name for name in names if any(re.search(pattern, text_by_name.get(name, name.lower())) for _, pattern in niche)]
             if not names:
-                lines.append("No plugin in that verified manifest matched " + ", ".join(label for label, _ in niche) + "; open the repo JSON to check manually.")
+                target = f"a {requested_content_label(prompt)} plugin" if requested_content_label(prompt) else "a matching plugin"
+                lines.append(f"I couldn't locate {target} in that verified repo manifest.")
         if names and kind in ("mixed", "unknown"):
             kinds = {
                 clean_plugin_name(plugin.get("name", "")): plugin_content_kind(plugin)
@@ -2522,7 +2531,9 @@ def format_repo_checks(checks: list, prompt: str = "", preferred: list | None = 
         }.get(mode, "Add it from the Extensions screen, enable what you need, then search inside Sanin.")
         lines.append(setup_hint)
     else:
-        lines.append("I couldn't verify a working repo from those results. Check the search links manually before relying on one.")
+        label = requested_content_label(prompt)
+        target = f"a {label} {mode} repo" if label else "a working repo"
+        lines.append(f"I couldn't locate {target} from verified results. Paste a repo URL and I'll test it.")
     return "\n".join(lines)
 
 def notion_rich_text(value) -> str:
@@ -2685,6 +2696,20 @@ def content_intents(prompt: str) -> list[tuple[str, str]]:
             unique.append(intent)
     return unique
 
+def requested_content_label(prompt: str) -> str:
+    lower = prompt.lower()
+    for word, label in (
+        ("kdrama", "K-drama"), ("k-drama", "K-drama"), ("cdrama", "C-drama"),
+        ("jdrama", "J-drama"), ("asian drama", "Asian drama"), ("drama", "drama"),
+        ("documentar", "documentary"), ("sport", "sports"), ("iptv", "live TV"),
+        ("live", "live TV"), ("donghua", "donghua"), ("hentai", "hentai"),
+        ("anime", "anime"), ("nsfw", "NSFW"), ("cartoon", "cartoon"),
+        ("movie", "movie"), ("film", "movie"), ("tv", "TV show"), ("show", "TV show"),
+    ):
+        if word in lower:
+            return label
+    return ""
+
 def nuvio_plugin_matches(plugin: dict, prompt: str, lang: str = "") -> bool:
     if plugin.get("enabled") is False:
         return False
@@ -2700,16 +2725,24 @@ def nuvio_plugin_matches(plugin: dict, prompt: str, lang: str = "") -> bool:
         plugin.get("name", ""), plugin.get("description", ""), plugin.get("tvTypes", ""),
         *plugin.get("types", []),
     )).lower()
-    for name, pattern in content_intents(prompt):
+    intents = content_intents(prompt)
+    for name, pattern in intents:
         if name in STRICT_CONTENT_KEYS and not re.search(pattern, text):
             return False
+    niche = [(name, pattern) for name, pattern in intents if name not in STRICT_CONTENT_KEYS]
+    if niche and not any(re.search(pattern, text) for _, pattern in niche):
+        return False
     return True
 
 def plugin_matches_content(plugin, prompt: str) -> bool:
     text = plugin_text(plugin).lower()
-    for name, pattern in content_intents(prompt):
+    intents = content_intents(prompt)
+    for name, pattern in intents:
         if name in STRICT_CONTENT_KEYS and not re.search(pattern, text):
             return False
+    niche = [(name, pattern) for name, pattern in intents if name not in STRICT_CONTENT_KEYS]
+    if niche and not any(re.search(pattern, text) for _, pattern in niche):
+        return False
     return True
 
 def plugin_fits_request(plugin, prompt: str, mode: str) -> bool:
@@ -2754,7 +2787,9 @@ def format_nuvio_checks(checks: list[dict], prompt: str) -> str:
         if len(top) >= 3:
             break
     if not top:
-        return "No verified Nuvio provider matched that language and content type."
+        label = requested_content_label(prompt)
+        target = f"a {label} scraper" if label else "a matching scraper"
+        return f"I couldn't locate {target} in the verified Nuvio providers. If you have a manifest URL, paste it and I'll check it."
     lines = [f"Verified Nuvio provider{'s' if len(top) > 1 else ''}:"]
     for check in top:
         host = urlparse(check.get("url", "")).netloc
@@ -2779,7 +2814,9 @@ def format_nuvio_checks(checks: list[dict], prompt: str) -> str:
             noun = "scraper" if count == 1 else "scrapers"
             lines.append(f"{count} {noun} {verb} {lang.capitalize()}.")
     else:
-        lines.append("No scraper in the verified manifests matched that language and content type.")
+        label = requested_content_label(prompt)
+        target = f"a {label} scraper" if label else "a matching scraper"
+        lines.append(f"I couldn't locate {target} in that verified Nuvio manifest.")
     languages = []
     for plugin in matched_plugins:
         value = str(plugin.get("language") or "").strip()
@@ -2931,9 +2968,9 @@ async def repo_recommendation(prompt: str, facts: list | None = None, recent_url
         if addons:
             return format_stremio_addons(addons)
         if loaded:
-            if no_torrents_requested(prompt):
-                return "I checked stremio-addons.net but didn't find a matching non-torrent add-on."
-            return "I checked stremio-addons.net but didn't find a matching add-on."
+            label = requested_content_label(prompt)
+            what = f"a {label} Stremio add-on" if label else "a matching Stremio add-on"
+            return f"I couldn't locate {what} on stremio-addons.net. If you have a manifest URL, paste it and I'll check it."
         return "I couldn't load stremio-addons.net to verify an add-on; check that site manually."
 
     lang = language_hint(prompt)
@@ -3032,10 +3069,9 @@ async def repo_recommendation(prompt: str, facts: list | None = None, recent_url
         if addons:
             parts.append(format_stremio_addons(addons))
         elif loaded and not parts:
-            if no_torrents_requested(prompt):
-                parts.append("I checked stremio-addons.net but didn't find a matching non-torrent add-on.")
-            else:
-                parts.append("I checked stremio-addons.net but didn't find a matching add-on.")
+            label = requested_content_label(prompt)
+            what = f"a {label} Stremio add-on" if label else "a matching Stremio add-on"
+            parts.append(f"I couldn't locate {what} on stremio-addons.net. If you have a manifest URL, paste it and I'll check it.")
     return "\n\n".join(parts) or None
 
 async def gather_context(prompt: str, extra_video_ids: list | None = None) -> str:
@@ -3185,6 +3221,7 @@ async def classify_prompt_intent(session_key: str, prompt: str, summary: str = "
         "other - a general factual, opinion, or how-to question that is not the above\n"
         "Use the recent context for short follow-ups. Do not treat reactions as lookups; a bare title or qualifier immediately after media discussion is a media_lookup."
         " Bare genre or category words (documentary, kdrama, sports, anime, hentai) are not titles."
+        " Questions asking whether previously listed items match a category are not repo requests."
     )
     user = ("Recent context:\n" + ("\n".join(context) if context else "(none)") + f"\nCurrent message: {prompt[:1200]}\nLabel:").strip()
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
@@ -3216,6 +3253,11 @@ async def get_ai_response(channel_id: int, user_name: str, user_prompt: str, con
     skip_media_lookup = is_evaluative_followup(original_prompt)
     memory = await load_memory()
     hydrate_session(session_key, memory)
+    if is_prior_answer_check(original_prompt) and not prior:
+        for entry in reversed(conversation_history[session_key]):
+            if entry.get("role") == "assistant" and entry.get("content"):
+                prior = str(entry["content"])
+                break
     retry_re = re.compile(r"(?:retry|try again|again|recheck|check again|try it again)[!. ]*", re.I)
     if retry_re.fullmatch(user_prompt.strip()):
         for entry in reversed(conversation_history[session_key]):
@@ -3292,13 +3334,15 @@ async def get_ai_response(channel_id: int, user_name: str, user_prompt: str, con
             await save_exchange(user_prompt, repo_answer)
             return repo_answer
         lang = language_hint(user_prompt)
+        label = requested_content_label(user_prompt)
+        target = f"a {label} " if label else ""
         if lang:
             reply = (
-                f"I couldn't verify a working {lang} repo right now because the live search was rate-limited. "
-                "I won't invent a shortcode. Try again shortly, or paste a repo URL and I'll test it."
+                f"I couldn't locate {target}{lang} repo right now because the live search was rate-limited. "
+                "I won't invent a name. Paste a repo URL and I'll test it."
             )
         else:
-            reply = "I couldn't verify a working repo right now. Try again shortly, or paste a repo URL and I'll test it."
+            reply = f"I couldn't locate {target}verified {repo_mode(user_prompt)} repo right now. Paste a repo URL and I'll test it."
         await save_exchange(user_prompt, reply)
         return reply
 
@@ -3381,7 +3425,7 @@ async def get_ai_response(channel_id: int, user_name: str, user_prompt: str, con
     formatted_messages = [{"role": "system", "content": system_prompt}]
     for msg in conversation_history[session_key]:
         formatted_messages.append(msg)
-    if prior and not social_chat:
+    if prior and (not social_chat or is_prior_answer_check(original_prompt)):
         user_content = f"Previous message from San: {prior}\n{user_prompt}"
     else:
         user_content = user_prompt
