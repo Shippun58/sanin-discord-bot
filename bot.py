@@ -250,7 +250,7 @@ Accuracy
 - Answer directly. If a current number is not in the data, give your best knowledge-based answer and flag it as possibly outdated instead of telling the user where to look.
 - Treat short follow-ups and replies as continuations of the conversation. When someone asks "what about X" or replies to your last message, stay on the same topic and resolve X against the previous exchange instead of answering the words literally.
 - Before answering, analyze the text and recent context. Phrases like "is it good", "worth it", "how was it", or complaints are not titles; resolve them to the last discussed work. Only treat a plausible title-like phrase as a new media lookup.
-- Never name a specific extension, plugin, or add-on unless it appears in verified data, the manual, or a manifest that was actually checked in this conversation. If a manifest was not checked, do not invent or recall names; give the verified repo URL only and tell them to inspect its manifest. If it is missing or removed, say that plainly and tell them to test the repo themselves.
+- Never name a specific extension, plugin, or add-on unless it appears in verified data, the manual, or a manifest that was actually checked in this conversation. If a manifest was not checked, do not invent or recall names; give the verified repo URL only and tell them to inspect its manifest. In troubleshooting, say "a torrent-capable extension" or "a compatible plugin" generically instead of naming products. If it is missing or removed, say that plainly and tell them to test the repo themselves.
 - If asked where or how to watch a title, give steps inside Sanin. Never recommend Netflix, Hulu, Crunchyroll, Prime Video, JustWatch, or any other app/site unless the user explicitly asks for non-Sanin options.
 - If a plot detail, form, chapter, or ability is not confirmed by verified data, say it is unconfirmed or not in the manga/anime yet. Never invent new forms or events.
 - Never fabricate a link or present a guessed release date as fact.
@@ -1552,7 +1552,9 @@ def is_category_word(prompt: str) -> bool:
 
 def is_prior_answer_check(prompt: str) -> bool:
     lower = prompt.lower().strip()
-    return bool(re.match(r"^(?:are|is|do|does|did|were|was)\s+(?:those|these|they|all\s+(?:3|three|of\s+them)|the\s+(?:\d+|three|first|last|listed|ones?))\b", lower))
+    if re.match(r"^(?:are|is|do|does|did|were|was)\s+(?:those|these|they|all\s+(?:3|three|of\s+them)|the\s+(?:\d+|three|first|last|listed|ones?))\b", lower):
+        return True
+    return bool(re.match(r"^(?:name|list|show|give|tell me)\s+(?:me\s+)?(?:those|these|the)\s+(?:\w+\s+){0,2}?(?:names?|scrapers?|plugins?|add-?ons?|extensions?)\b", lower))
 
 def is_repo_category_followup(prompt: str, session_key: str, channel_context: str = "") -> bool:
     if not is_category_word(prompt) or asks_extension_repo(prompt):
@@ -3383,6 +3385,8 @@ async def get_ai_response(channel_id: int, user_name: str, user_prompt: str, con
         system_prompt += "\n\nMedia lookup rule: no verified TMDB/AniList match was returned. Do not invent a year, plot, cast, creator, platform, season count, or episode count. Ask for the exact title or say you could not verify it."
     if social_chat:
         system_prompt += "\n\nConversation mode: this is casual talk, a joke, or a dismissal, not a lookup. Reply like a person in a chat. Keep it short, react to what they actually said, and do not search, list titles, explain the app, or ask a generic 'what do you need'."
+    if is_prior_answer_check(original_prompt):
+        system_prompt += "\n\nPrevious-answer check: answer strictly from San's previous message and verified data already shown. Repeat only exact names that appeared there; never invent or concatenate names. If those names are not in the previous message, say you couldn't locate them."
     if is_watch_request(user_prompt):
         system_prompt += "\n\nWatch request: answer with steps to watch it inside Sanin only. Do not mention Netflix, Hulu, Crunchyroll, Prime Video, JustWatch, or any other app or site. Use Anime mode for anime and Movie & TV mode for movies/shows, then use the Extensions screen to add the repo/add-on, Search, open the title, and switch server/source if needed. Never name or recommend a specific repo, plugin, add-on, or wiki; give only the generic steps."
         if any(k in user_prompt.lower() for k in ("live", "sport", "match", "football", "city vs", "fulham")):
