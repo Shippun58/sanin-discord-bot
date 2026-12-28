@@ -2019,25 +2019,36 @@ def is_bare_repo_request(prompt: str) -> bool:
     words = {word for word in re.findall(r"[a-z0-9]{2,}", lower) if word not in filler}
     return not words
 
-def repo_mode(prompt: str) -> str:
+def repo_platform(prompt: str) -> str:
     lower = prompt.lower()
     if mentions_nuvio_provider(prompt):
         return "nuvio"
-    if "stremio" in lower:
+    if "stremio" in lower or re.search(r"\badd-?ons?\b", lower):
         return "stremio"
+    if re.search(r"\b(?:cloud[- ]?stream|cs3)\b", lower):
+        return "cloudstream"
+    if "aniyomi" in lower:
+        return "aniyomi"
+    return "unknown"
+
+def repo_mode(prompt: str) -> str:
+    lower = prompt.lower()
+    platform = repo_platform(prompt)
+    if platform == "nuvio":
+        return "nuvio"
+    if platform == "stremio":
+        if re.search(r"\bplugins?\b", lower) and re.search(r"\b(?:cloud[- ]?stream|cs3)\b", lower):
+            return "both"
+        return "stremio"
+    if platform == "cloudstream":
+        return "cloudstream"
+    if platform == "aniyomi":
+        return "aniyomi"
     if any(k in lower for k in ("live", "sports", "sport", "match", "iptv", "channel")):
         return "movie"
-    plugin_present = bool(re.search(r"\bplugins?\b", lower))
-    addon_present = "addon" in lower or "add-on" in lower
-    if plugin_present and addon_present:
-        return "both"
-    if addon_present:
-        return "stremio"
-    wants_movie_tv = bool(re.search(r"\b(movies?|tv|shows?|series|films?)\b", lower))
-    wants_anime = bool(re.search(r"\b(anime|aniyomi)\b", lower))
-    if wants_movie_tv and not re.search(r"\banime\s+(movies?|tv|shows?|series|films?)\b", lower):
+    if re.search(r"\b(movies?|tv|shows?|series|films?)\b", lower):
         return "movie"
-    if wants_anime:
+    if re.search(r"\b(anime|donghua|hentai|manga)\b", lower):
         return "aniyomi"
     return "cloudstream"
 
@@ -2114,8 +2125,13 @@ def repo_content_kind(check: dict) -> str:
         return "mixed"
     return "unknown"
 
-def content_rank(check: dict, mode: str) -> int:
+def content_rank(check: dict, mode: str, prompt: str = "") -> int:
     kind = repo_content_kind(check)
+    names = {name for name, _ in content_intents(prompt)}
+    if "anime" in names or "adult" in names:
+        return 0 if kind in ("anime", "mixed") else 2
+    if names & {"movie", "tv", "live", "cartoon", "drama", "documentary"}:
+        return 2 if kind == "anime" else 0
     if mode in ("movie", "cloudstream"):
         if kind == "movie_tv":
             return 0
@@ -2224,7 +2240,7 @@ async def stremio_addons(prompt: str) -> tuple[list, bool]:
         haystack = f"{name} {description} {types}".lower()
         if lang and not text_has_alias(haystack, language_aliases(lang)):
             continue
-        if any(not re.search(pattern, haystack) for _, pattern in content):
+        if any(name in STRICT_CONTENT_KEYS and not re.search(pattern, haystack) for name, pattern in content):
             continue
         if skip_torrents and looks_like_torrent(name, description, manifest_url, item.get("slug", "")):
             continue
@@ -2249,6 +2265,7 @@ def format_stremio_addons(addons: list) -> str:
             label += f" ({addon['stars']} stars)"
         lines.append(f"- {label}: {addon['url']}")
     lines.append("Source: https://stremio-addons.net/")
+    lines.append("Add it from the avatar side rail → Extensions → Stremio Add-ons, then enable what you need.")
     return "\n".join(lines)
 
 def memory_repo_preferences(prompt: str, facts: list | None) -> list:
@@ -2304,7 +2321,8 @@ def pick_plugin_names(plugins: list, prompt: str, preferred: list | None = None)
             records.append(record)
     if no_torrents_requested(prompt):
         records = [record for record in records if not looks_like_torrent(plugin_text(record))]
-    records = [record for record in records if plugin_matches_content(record, prompt)]
+    mode = repo_mode(prompt)
+    records = [record for record in records if plugin_fits_request(record, prompt, mode)]
     if preferred:
         chosen = []
         for want in preferred:
@@ -2315,15 +2333,6 @@ def pick_plugin_names(plugins: list, prompt: str, preferred: list | None = None)
                         chosen.append(name)
                     break
         return chosen[:6]
-    mode = repo_mode(prompt)
-    if mode in ("movie", "cloudstream"):
-        filtered = [record for record in records if plugin_content_kind(record) != "anime"]
-    elif mode == "aniyomi":
-        filtered = [record for record in records if plugin_content_kind(record) != "movie_tv"]
-    else:
-        filtered = records
-    if filtered:
-        records = filtered
     scored = sorted(((plugin_score(record, prompt), record.get("name", "")) for record in records), key=lambda item: -item[0])
     matches = []
     for score, name in scored:
@@ -2381,12 +2390,7 @@ def fallback_plugin_names(check: dict, prompt: str, limit: int = 4) -> list:
         else:
             name = clean_plugin_name(record)
             text = str(record)
-        if not plugin_matches_content(record, prompt):
-            continue
-        kind = plugin_content_kind(record)
-        if mode in ("movie", "cloudstream") and kind == "anime":
-            continue
-        if mode == "aniyomi" and kind == "movie_tv":
+        if not plugin_fits_request(record, prompt, mode):
             continue
         if not name or (skip_torrents and looks_like_torrent(text)):
             continue
@@ -2425,7 +2429,7 @@ def format_repo_checks(checks: list, prompt: str = "", preferred: list | None = 
     if verified:
         verified.sort(key=lambda check: (
             0 if lang and check_language_match(check, lang) else (1 if lang else 0),
-            content_rank(check, mode),
+            content_rank(check, mode, prompt),
             named_rank(check),
             -best_plugin_score(check, prompt),
             repo_rank(check),
@@ -2457,13 +2461,25 @@ def format_repo_checks(checks: list, prompt: str = "", preferred: list | None = 
                     lines.append("Not in that manifest: " + ", ".join(missing))
         elif any(k in prompt_lower for k in ("plugin", "plugins", "extension", "extensions")):
             lines.append("I couldn't confirm specific names in that manifest; open it and test one manually.")
-        if mode in ("movie", "cloudstream") and kind == "anime":
+        wanted = {name for name, _ in content_intents(prompt)}
+        if ("anime" in wanted or "adult" in wanted) and kind == "movie_tv":
+            lines.append("That repo is Movie & TV; no verified anime repo was found.")
+        elif (wanted & {"movie", "tv", "live"}) and kind == "anime":
             lines.append("That repo is anime-only; no verified Movie & TV repo was found.")
-        elif mode == "aniyomi" and kind == "movie_tv":
+        elif mode in ("movie", "cloudstream") and kind == "anime" and not wanted:
+            lines.append("That repo is anime-only; no verified Movie & TV repo was found.")
+        elif mode == "aniyomi" and kind == "movie_tv" and not wanted:
             lines.append("That repo is Movie & TV; no verified anime repo was found.")
         if first.get("mature"):
             lines.append("Mature content: yes")
-        lines.append("Add it from the Extensions screen, enable what you need, then search inside Sanin.")
+        setup_hint = {
+            "aniyomi": "Add it from the avatar side rail → Extensions → Aniyomi Extensions → book icon, then enable what you need.",
+            "cloudstream": "Add it from the avatar side rail → Extensions → CloudStream Plugins → book icon, then enable what you need.",
+            "movie": "Add it from the avatar side rail → Extensions → CloudStream Plugins → book icon, then enable what you need.",
+            "stremio": "Add it from the avatar side rail → Extensions → Stremio Add-ons, then enable what you need.",
+            "nuvio": "Add it from the avatar side rail → Extensions → Nuvio Plugins → book icon, then enable what you need.",
+        }.get(mode, "Add it from the Extensions screen, enable what you need, then search inside Sanin.")
+        lines.append(setup_hint)
     else:
         lines.append("I couldn't verify a working repo from those results. Check the search links manually before relying on one.")
     return "\n".join(lines)
@@ -2605,7 +2621,12 @@ NUVIO_CONTENT_PATTERNS = {
     "movie": r"\b(movie|movies|film|films)\b",
     "tv": r"\b(tv|television|show|shows|series|episode|episodes)\b",
     "live": r"\b(live|sports?|iptv|channels?|matches?)\b",
+    "drama": r"\b(?:asian|korean|chinese|japanese|thai|indian)?\s*(?:drama|kdrama|cdrama|jdrama|telenovela)s?\b",
+    "documentary": r"\b(?:documentar(?:y|ies)|doc(?:s|umentaries)?)\b",
+    "adult": r"\b(?:nsfw|adult|hentai|18\+|xxx|porn)\b",
 }
+
+STRICT_CONTENT_KEYS = {"anime", "cartoon", "movie", "tv", "live"}
 
 def content_intents(prompt: str) -> list[tuple[str, str]]:
     lower = prompt.lower()
@@ -2638,16 +2659,31 @@ def nuvio_plugin_matches(plugin: dict, prompt: str, lang: str = "") -> bool:
         plugin.get("name", ""), plugin.get("description", ""), plugin.get("tvTypes", ""),
         *plugin.get("types", []),
     )).lower()
-    for _, pattern in content_intents(prompt):
-        if not re.search(pattern, text):
+    for name, pattern in content_intents(prompt):
+        if name in STRICT_CONTENT_KEYS and not re.search(pattern, text):
             return False
     return True
 
 def plugin_matches_content(plugin, prompt: str) -> bool:
     text = plugin_text(plugin).lower()
-    for _, pattern in content_intents(prompt):
-        if not re.search(pattern, text):
+    for name, pattern in content_intents(prompt):
+        if name in STRICT_CONTENT_KEYS and not re.search(pattern, text):
             return False
+    return True
+
+def plugin_fits_request(plugin, prompt: str, mode: str) -> bool:
+    if not plugin_matches_content(plugin, prompt):
+        return False
+    names = {name for name, _ in content_intents(prompt)}
+    kind = plugin_content_kind(plugin)
+    if "anime" in names or "adult" in names:
+        return True
+    if names & {"movie", "tv", "live", "cartoon", "drama", "documentary"}:
+        return kind != "anime"
+    if mode == "aniyomi":
+        return kind != "movie_tv"
+    if mode in ("cloudstream", "movie"):
+        return kind != "anime"
     return True
 
 def nuvio_match_count(check: dict, prompt: str, lang: str = "") -> int:
@@ -2811,7 +2847,8 @@ async def github_manifest_search(prompt: str, lang: str = "", mode: str = "") ->
         extensions = ["cloudstream", "aniyomi"]
     else:
         extensions = ["cloudstream"]
-    content_query = "anime" if mode == "aniyomi" else "movie" if mode in ("movie", "cloudstream") else ""
+    intent_names = [name for name, _ in content_intents(prompt)]
+    content_query = intent_names[0] if intent_names else ("anime" if mode == "aniyomi" else "movie" if mode in ("movie", "cloudstream") else "")
     urls = []
     for extension in extensions:
         found = []
@@ -2865,6 +2902,10 @@ async def repo_recommendation(prompt: str, facts: list | None = None) -> str | N
         queries.append(prompt + " aniyomi repo")
     elif "cloudstream" not in lower:
         queries.append(prompt + " cloudstream")
+    content_names = [name for name, _ in content_intents(prompt)]
+    if content_names and mode in ("aniyomi", "cloudstream", "movie"):
+        platform_word = "aniyomi" if mode == "aniyomi" else "cloudstream"
+        queries.append(f"{' '.join(content_names[:2])} {platform_word} repo json")
     if lang:
         queries.append(f"{lang} {mode} repo json")
         queries.append(f"{lang} cloudstream repo github json")
