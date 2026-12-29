@@ -2283,6 +2283,8 @@ async def stremio_addons(prompt: str) -> tuple[list, bool]:
             continue
         if skip_torrents and looks_like_torrent(name, description, manifest_url, item.get("slug", "")):
             continue
+        types_lower = types.lower()
+        name_desc = f"{name} {description}".lower()
         addons.append({
             "name": str(name)[:60],
             "url": manifest_url,
@@ -2290,11 +2292,16 @@ async def stremio_addons(prompt: str) -> tuple[list, bool]:
             "stars": item.get("stars"),
             "description": description[:120],
             "niche_hits": sum(1 for _, pattern in niche if re.search(pattern, haystack)),
+            "type_hits": sum(1 for _, pattern in content if re.search(pattern, types_lower)),
+            "name_desc_hits": sum(1 for _, pattern in content if re.search(pattern, name_desc)),
         })
     if niche:
-        matching = [addon for addon in addons if addon["niche_hits"] > 0]
-        matching.sort(key=lambda addon: (-addon["niche_hits"], -(addon.get("stars") or 0)))
-        return matching[:3], True
+        addons = [addon for addon in addons if addon["niche_hits"] > 0]
+    addons.sort(key=lambda addon: (
+        -min(addon["type_hits"], 1),
+        -(addon.get("stars") or 0),
+        -addon["name_desc_hits"],
+    ))
     return addons[:3], True
 
 def format_stremio_addons(addons: list) -> str:
