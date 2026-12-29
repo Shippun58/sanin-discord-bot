@@ -1391,6 +1391,7 @@ async def inspect_repo(url: str) -> dict:
             "types": [str(t) for t in types if t] if isinstance(types, list) else [str(types)] if types else [],
             "enabled": item.get("enabled", True),
             "filename": str(item.get("filename") or ""),
+            "nsfw": bool(item.get("mature") or item.get("nsfw") or item.get("adult") or item.get("isAdult")),
         })
     names = [plugin["name"] for plugin in plugins]
     first = items[0] if items and isinstance(items[0], dict) else {}
@@ -1542,7 +1543,7 @@ def has_media_lookup_cue(prompt: str) -> bool:
         lower,
     ))
 
-CATEGORY_WORDS = ("documentar(?:y|ies)", "doc(?:s|umentaries)", "(?:asian|korean|chinese|japanese|thai|indian)?\\s*(?:kdrama|cdrama|jdrama|drama)", "anime", "donghua", "hentai", "sports?", "live tv", "cartoons?", "iptv", "nsfw", "4k")
+CATEGORY_WORDS = ("documentar(?:y|ies)", "doc(?:s|umentaries)", "(?:asian|korean|chinese|japanese|thai|indian)?\\s*(?:kdrama|cdrama|jdrama|drama)", "anime", "donghua", "hentai", "sports?", "live tv", "cartoons?", "iptv", "n[fs]fw", "4k")
 
 def is_category_word(prompt: str) -> bool:
     text = prompt.lower().strip().rstrip("?!., ")
@@ -1550,8 +1551,14 @@ def is_category_word(prompt: str) -> bool:
     terms = "|".join(CATEGORY_WORDS)
     return bool(re.fullmatch(rf"(?:{terms})(?:\s+(?:only|plugin|plugins|repo|repos|addon|addons|extension|extensions|scrapers?))?", text))
 
+def is_complaint_about_guessing(prompt: str) -> bool:
+    lower = prompt.lower().strip()
+    return bool(re.search(r"\b(?:why would you|why did you|don'?t|do not|stop)\b.{0,50}\b(?:guess|guessing|invent|make up|hallucinate|fabricate)\b", lower))
+
 def is_prior_answer_check(prompt: str) -> bool:
     lower = prompt.lower().strip()
+    if is_complaint_about_guessing(prompt):
+        return True
     if re.match(r"^(?:are|is|do|does|did|were|was)\s+(?:those|these|they|all\s+(?:3|three|of\s+them)|the\s+(?:\d+|three|first|last|listed|ones?))\b", lower):
         return True
     return bool(re.match(r"^(?:name|list|show|give|tell me)\s+(?:me\s+)?(?:those|these|the)\s+(?:\w+\s+){0,2}?(?:names?|scrapers?|plugins?|add-?ons?|extensions?)\b", lower))
@@ -1914,7 +1921,7 @@ def asks_extension_repo(prompt: str) -> bool:
         return True
     if REPO_URL_RE.search(prompt):
         return any(k in lower for k in ("test", "check", "valid", "work", "broken"))
-    if any(k in lower for k in ("nsfw", "adult", "hentai")) and any(k in lower for k in ("extension", "addon", "add-on", "plugin")):
+    if any(k in lower for k in ("nsfw", "nfsw", "adult", "hentai")) and any(k in lower for k in ("extension", "addon", "add-on", "plugin", "source", "sources")):
         return True
     if any(k in lower for k in ("plugin", "plugins")):
         if any(k in lower for k in ("find", "recommend", "suggest", "which", "best", "good", "working", "get", "should", "need", "want", "overall", "any", "english", "quality", "high", "4k", "sources", "source", "meant", "asked", "said", "movie", "movies", "tv", "show", "series", "anime")):
@@ -2125,7 +2132,10 @@ PLUGIN_INTENTS = {
 def plugin_text(plugin) -> str:
     if isinstance(plugin, str):
         return plugin
-    return " ".join(str(plugin.get(key, "")) for key in ("name", "description", "language", "tvTypes"))
+    text = " ".join(str(plugin.get(key, "")) for key in ("name", "description", "language", "tvTypes"))
+    if plugin.get("nsfw"):
+        text += " nsfw"
+    return text
 
 ANIME_CONTENT_TERMS = ("anime", "aniworld", "animebase", "animetoast", "animestream", "aniyomi", "otaku", "manga")
 MOVIE_TV_CONTENT_TERMS = ("movie", "movies", "film", "films", "cinema", "kino", "kinofilme", "tv", "show", "shows", "series", "serie", "serien", "episodes", "episodic", "vod")
@@ -2204,7 +2214,7 @@ def best_plugin_score(check: dict, prompt: str) -> int:
 def stremio_query(prompt: str) -> str:
     lower = prompt.lower()
     params = ["limit=50"]
-    if any(k in lower for k in ("nsfw", "adult", "hentai", "porn", "xxx", "18+")):
+    if any(k in lower for k in ("nsfw", "nfsw", "adult", "hentai", "porn", "xxx", "18+")):
         params.append("nsfw=only")
     elif "rating" in lower or "imdb" in lower:
         params.append("search=rating")
@@ -2684,7 +2694,7 @@ NUVIO_CONTENT_PATTERNS = {
     "live": r"\b(live|sports?|iptv|channels?|matches?)\b",
     "drama": r"\b(?:asian|korean|chinese|japanese|thai|indian)?\s*(?:drama|kdrama|cdrama|jdrama|telenovela)s?\b",
     "documentary": r"\b(?:documentar(?:y|ies)|doc(?:s|umentaries)?)\b",
-    "adult": r"\b(?:nsfw|adult|hentai|18\+|xxx|porn)\b",
+    "adult": r"\b(?:nsfw|nfsw|adult|hentai|18\+|xxx|porn)\b",
 }
 
 STRICT_CONTENT_KEYS = {"anime", "cartoon", "movie", "tv", "live"}
@@ -2712,7 +2722,7 @@ def requested_content_label(prompt: str) -> str:
         ("jdrama", "J-drama"), ("asian drama", "Asian drama"), ("drama", "drama"),
         ("documentar", "documentary"), ("sport", "sports"), ("iptv", "live TV"),
         ("live", "live TV"), ("donghua", "donghua"), ("hentai", "hentai"),
-        ("anime", "anime"), ("nsfw", "NSFW"), ("cartoon", "cartoon"),
+        ("anime", "anime"), ("nsfw", "NSFW"), ("nfsw", "NSFW"), ("cartoon", "cartoon"),
         ("movie", "movie"), ("film", "movie"), ("tv", "TV show"), ("show", "TV show"),
     ):
         if word in lower:
@@ -2747,6 +2757,8 @@ def plugin_matches_content(plugin, prompt: str) -> bool:
     text = plugin_text(plugin).lower()
     intents = content_intents(prompt)
     for name, pattern in intents:
+        if name == "anime" and plugin_content_kind(plugin) == "anime":
+            continue
         if name in STRICT_CONTENT_KEYS and not re.search(pattern, text):
             return False
     niche = [(name, pattern) for name, pattern in intents if name not in STRICT_CONTENT_KEYS]
